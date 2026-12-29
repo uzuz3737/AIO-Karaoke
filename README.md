@@ -4,35 +4,70 @@ A local karaoke studio for Linux, Windows and macOS. FastAPI serves the exported
 
 ## Quick start
 
-Start with Python 3.11 or 3.12 including venv, Node.js 22+ with npm, FFmpeg and FFprobe. The launcher also looks for FFmpeg tools in `runtime/bin`. On Ubuntu, install the venv package matching your Python version. The source installation builds the interface once and needs internet access. Daily playback works without a Node.js server.
+You need Git with access to this private repository, Python 3.11 or 3.12 with venv, Node.js 22+ with npm, FFmpeg and FFprobe. On Ubuntu, install the venv package matching your Python version. The launcher also looks for FFmpeg tools in `runtime/bin`.
 
-Git needs access to this private GitHub repository. Sign in with your Git credential manager if prompted. From the folder where you want to keep the project, run the command for your system. It clones the repository, creates a Python environment, installs dependencies, builds the interface, checks the environment and opens the local studio.
+Start in the folder where you want to keep the project. Run one line at a time and wait for each command to succeed. Sign in to GitHub if Git prompts you. Installation needs internet access to download dependencies and build the interface.
+
+### 1. Clone the repository
+
+Use the same commands on Linux, macOS and Windows PowerShell. If you already have a checkout, open its folder and skip to step 2.
+
+```sh
+git clone https://github.com/uzuz3737/AIO-Karaoke.git
+cd AIO-Karaoke
+```
+
+### 2. Install the application
+
+Choose the command for your system. Add `--ml` to the install line for native MelBand vocal separation. The base install supports playback of prepared songs and separately installed UVR 6.
 
 **Linux and macOS**
 
 ```bash
-git clone https://github.com/uzuz3737/AIO-Karaoke.git && cd AIO-Karaoke && python3 karaoke.py setup --open
+python3 karaoke.py install
 ```
 
 **Windows PowerShell**
 
 ```powershell
-git clone https://github.com/uzuz3737/AIO-Karaoke.git; if ($?) { py -3.12 .\AIO-Karaoke\karaoke.py setup --open }
+py -3.12 karaoke.py install
 ```
 
-Add `--ml` after `setup` for native vocal separation. The base install supports playback of prepared tracks and separately installed UVR 6. On a headless machine, omit `--open`. The studio listens on [127.0.0.1:8000](http://127.0.0.1:8000) on the computer running the command. Use Ctrl+C to stop.
+### 3. Check the installation
 
-### Existing checkout
+**Linux and macOS**
 
-Run these commands inside `AIO-Karaoke`. On Windows, replace `python3` with `py -3.12`.
+```bash
+python3 karaoke.py doctor
+```
 
-| Task | Command |
-| --- | --- |
-| Install and launch with native separation | `python3 karaoke.py setup --ml --open` |
-| Start again without reinstalling | `python3 karaoke.py start --open` |
-| Start on another port | `python3 karaoke.py start --port 8100 --open` |
-| Install without starting | `python3 karaoke.py install` |
-| Check dependencies | `python3 karaoke.py doctor` |
+**Windows PowerShell**
+
+```powershell
+py -3.12 karaoke.py doctor
+```
+
+Look for `Python environment True` and `Static UI True`. Processing needs both FFmpeg and FFprobe. A missing `UVR_CLI` is expected if you use MelBand.
+
+### 4. Start the studio
+
+For later launches, run just this step from the project folder.
+
+**Linux and macOS**
+
+```bash
+python3 karaoke.py start --open
+```
+
+**Windows PowerShell**
+
+```powershell
+py -3.12 karaoke.py start --open
+```
+
+The studio opens at [127.0.0.1:8000](http://127.0.0.1:8000) on the computer running the command. Omit `--open` on a headless machine. Keep the terminal open while using the studio. Press Ctrl+C to stop it.
+
+**Shortcut after cloning** — `python3 karaoke.py setup --open` combines steps 2–4. On Windows use `py -3.12 karaoke.py setup --open`. See [ARGS.md](ARGS.md) for all commands, flags and defaults.
 
 ### Separation engines
 
