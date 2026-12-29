@@ -1,0 +1,2 @@
+-r requirements.txt
+melband-roformer-infer @ git+https://github.com/openmirlab/melband-roformer-infer.git

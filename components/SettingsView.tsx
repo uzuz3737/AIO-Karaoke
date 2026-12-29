@@ -1,0 +1,402 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { api } from "../lib/api";
+import { formatCompactVersion } from "../lib/format";
+import type { SettingsData } from "../types";
+import ConfirmButton from "./ConfirmButton";
+import { AlertIcon, CheckIcon, CpuIcon, RefreshIcon } from "./Icons";
+
+const DEVICE_PRESETS = [
+  { id: "auto", label: "Auto", hint: "CUDA if available" },
+  { id: "cpu", label: "CPU", hint: "Compatible everywhere" },
+  { id: "cuda:0", label: "CUDA 0", hint: "Primary GPU" },
+] as const;
+
+const CORE_INFO: Array<[string, string]> = [
+  ["python", "Python"],
+  ["ffmpeg", "FFmpeg"],
+  ["ffprobe", "FFprobe"],
+  ["nextjs", "Next.js"],
+  ["react", "React"],
+  ["typescript", "TypeScript"],
+];
+
+const STACK_INFO: Array<[string, string]> = [
+  ["pytorch", "PyTorch"],
+  ["melband_roformer", "MelBand RoFormer"],
+  ["yt_dlp", "yt-dlp"],
+  ["fastapi", "FastAPI"],
+  ["sqlalchemy", "SQLAlchemy"],
+  ["pydantic", "Pydantic"],
+  ["uvicorn", "Uvicorn"],
+];
+
+interface SettingsViewProps {
+  finishedJobCount: number;
+  recordingCount: number;
+  activeJobCount: number;
+  onRefreshDashboard: () => Promise<void>;
+  onAllRecordingsCleared: () => void;
+}
+
+export default function SettingsView({
+  finishedJobCount,
+  recordingCount,
+  activeJobCount,
+  onRefreshDashboard,
+  onAllRecordingsCleared,
+}: SettingsViewProps) {
+  const [data, setData] = useState<SettingsData | null>(null);
+  const [modelName, setModelName] = useState("");
+  const [device, setDevice] = useState("auto");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearingRecordings, setClearingRecordings] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const settings = await api.getSettings();
+      setData(settings);
+      setModelName(settings.model_name);
+      setDevice(settings.device);
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load settings");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const isDirty = Boolean(
+    data && (modelName !== data.model_name || device !== data.device)
+  );
+
+  async function handleSave(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      await api.updateSettings(modelName.trim(), device.trim());
+      setMessage("Settings saved. Restart the backend server to apply them.");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save settings");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleClearFinished() {
+    setClearing(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await api.clearFinishedJobs();
+      await onRefreshDashboard();
+      setMessage(
+        `Cleared ${result.cleared} finished ${result.cleared === 1 ? "job" : "jobs"}. Recordings and model weights were kept.`
+      );
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not clear finished jobs"
+      );
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  async function handleClearAllRecordings() {
+    setClearingRecordings(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await api.clearAllRecordings();
+      onAllRecordingsCleared();
+      await onRefreshDashboard();
+      setMessage(
+        `Deleted ${result.cleared} ${result.cleared === 1 ? "recording" : "recordings"} and their stored audio stems. Model weights were kept.`
+      );
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not delete recordings"
+      );
+    } finally {
+      setClearingRecordings(false);
+    }
+  }
+
+  if (loading && !data) {
+    return (
+      <section className="panel">
+        <div className="empty-state" role="status">
+          <span className="spinner spinner-lg" aria-hidden="true" />
+          <h3>Loading settings…</h3>
+        </div>
+      </section>
+    );
+  }
+
+  if (!data) {
+    return (
+      <section className="panel">
+        <div className="empty-state" role="alert">
+          <div className="empty-icon empty-icon-error">
+            <AlertIcon size={22} />
+          </div>
+          <h3>Settings unavailable</h3>
+          <p>{error || "Could not connect to the backend settings endpoint."}</p>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void load()}
+          >
+            <RefreshIcon size={14} />
+            <span>Retry</span>
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <div className="view-stack">
+      {error && (
+        <div className="notice notice-error" role="alert">
+          <AlertIcon size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+      {message && (
+        <div className="notice notice-success" role="status">
+          <CheckIcon size={16} />
+          <span>{message}</span>
+        </div>
+      )}
+
+      <div className="settings-grid">
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <h2>Separation engine</h2>
+              <p className="panel-subtitle">
+                Saved preferences take effect after restarting the backend.
+              </p>
+            </div>
+            <CpuIcon size={20} className="muted-icon" />
+          </div>
+
+          <form className="settings-form" onSubmit={handleSave}>
+            <div className="field-group">
+              <label htmlFor="setting-model">Model name</label>
+              <input
+                id="setting-model"
+                className="text-input mono"
+                value={modelName}
+                onChange={(event) => setModelName(event.target.value)}
+                required
+              />
+            </div>
+
+            <div className="field-group">
+              <label htmlFor="setting-device">Compute device</label>
+              <div
+                className="device-presets"
+                role="group"
+                aria-label="Quick device presets"
+              >
+                {DEVICE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={
+                      device === preset.id
+                        ? "device-preset active"
+                        : "device-preset"
+                    }
+                    onClick={() => setDevice(preset.id)}
+                  >
+                    <strong>{preset.label}</strong>
+                    <span>{preset.hint}</span>
+                  </button>
+                ))}
+              </div>
+              <input
+                id="setting-device"
+                className="text-input mono"
+                value={device}
+                onChange={(event) => setDevice(event.target.value)}
+                placeholder="auto, cpu, or cuda:0"
+                required
+              />
+            </div>
+
+            <div className="form-footer">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={saving || !isDirty}
+              >
+                {saving ? "Saving…" : "Save preferences"}
+              </button>
+              {isDirty && (
+                <button
+                  type="button"
+                  className="btn btn-text"
+                  onClick={() => {
+                    setModelName(data.model_name);
+                    setDevice(data.device);
+                  }}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </form>
+        </section>
+
+        <section className="panel settings-side-card">
+          <div className="panel-header">
+            <div>
+              <h2>Queue &amp; storage</h2>
+              <p className="panel-subtitle">
+                Clean up finished queue items or remove saved recordings.
+              </p>
+            </div>
+          </div>
+
+          <div className="maintenance-stack">
+            <div className="maintenance-box">
+              <div>
+                <strong>Clear finished jobs</strong>
+                <p>
+                  Removes completed, failed, and cancelled queue entries. All
+                  downloaded recordings, stems, and model weights remain intact.
+                </p>
+              </div>
+              <ConfirmButton
+                label={
+                  finishedJobCount > 0
+                    ? `Clear ${finishedJobCount} finished`
+                    : "No finished jobs"
+                }
+                confirmLabel="Confirm clear?"
+                busyLabel="Clearing…"
+                busy={clearing}
+                disabled={finishedJobCount === 0}
+                variant="danger"
+                onConfirm={handleClearFinished}
+              />
+            </div>
+
+            <div className="maintenance-box maintenance-box-danger">
+              <div>
+                <strong>Delete all recordings</strong>
+                <p>
+                  Permanently removes all library recordings, downloaded sources,
+                  normalized audio, and separated stems. Model weights are kept.
+                  {activeJobCount > 0
+                    ? " Wait for active processing jobs to finish first."
+                    : ""}
+                </p>
+              </div>
+              <ConfirmButton
+                label={
+                  recordingCount > 0
+                    ? `Delete all (${recordingCount})`
+                    : "Library is empty"
+                }
+                confirmLabel="Delete everything?"
+                busyLabel="Deleting…"
+                busy={clearingRecordings}
+                disabled={recordingCount === 0 || activeJobCount > 0}
+                variant="danger"
+                onConfirm={handleClearAllRecordings}
+              />
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2>Environment diagnostics</h2>
+            <p className="panel-subtitle">
+              Installed runtimes and libraries detected on this machine.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => void load()}
+          >
+            <RefreshIcon size={14} />
+            <span>Re-check</span>
+          </button>
+        </div>
+
+        <div className="diagnostics-columns">
+          <div>
+            <h3 className="diagnostics-heading">Core tools &amp; frontend</h3>
+            <dl className="diagnostics-list">
+              {CORE_INFO.map(([key, label]) => {
+                const raw = data.info[key];
+                const missing = raw === "not-installed";
+                return (
+                  <div key={key} className="diagnostics-row" title={raw}>
+                    <dt>
+                      <span
+                        className={
+                          missing ? "diag-dot missing" : "diag-dot ok"
+                        }
+                      />
+                      <span>{label}</span>
+                    </dt>
+                    <dd className={missing ? "mono missing" : "mono"}>
+                      {formatCompactVersion(raw)}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          </div>
+
+          <div>
+            <h3 className="diagnostics-heading">Backend &amp; ML stack</h3>
+            <dl className="diagnostics-list">
+              {STACK_INFO.map(([key, label]) => {
+                const raw = data.info[key];
+                const missing = raw === "not-installed";
+                return (
+                  <div key={key} className="diagnostics-row" title={raw}>
+                    <dt>
+                      <span
+                        className={
+                          missing ? "diag-dot missing" : "diag-dot ok"
+                        }
+                      />
+                      <span>{label}</span>
+                    </dt>
+                    <dd className={missing ? "mono missing" : "mono"}>
+                      {formatCompactVersion(raw)}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
