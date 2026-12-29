@@ -4,7 +4,9 @@ A local karaoke studio for Linux, Windows and macOS. FastAPI serves the exported
 
 ## Quick start
 
-You need Git with access to this private repository, Python 3.11 or 3.12 with venv, Node.js 22+ with npm, FFmpeg and FFprobe. On Ubuntu, install the venv package matching your Python version. The launcher also looks for FFmpeg tools in `runtime/bin`.
+Start with Git access to the private repository and Python 3.12 or an updated Python 3.11 with the standard `venv` module. The launcher can bootstrap pip inside `.venv` when Python lacks `ensurepip`.
+
+The installer downloads missing Node.js, npm, FFmpeg and FFprobe into the project. It checks each archive against [tools.lock.json](scripts/tools.lock.json) before unpacking it. No administrator access or permanent PATH change is needed.
 
 Start in the folder where you want to keep the project. Run one line at a time and wait for each command to succeed. Sign in to GitHub if Git prompts you. Installation needs internet access to download dependencies and build the interface.
 
@@ -19,18 +21,18 @@ cd AIO-Karaoke
 
 ### 2. Install the application
 
-Choose the command for your system. Add `--ml` to the install line for native MelBand vocal separation. The base install supports playback of prepared songs and separately installed UVR 6.
+Choose the command for your system. The examples use `--local-tools` to keep all four tools in this folder. Omit the flag to reuse compatible tools already on PATH. Add `--ml` for native MelBand vocal separation. The base install supports playback of prepared songs and separately installed UVR 6.
 
 **Linux and macOS**
 
 ```bash
-python3 karaoke.py install
+python3 karaoke.py install --local-tools
 ```
 
 **Windows PowerShell**
 
 ```powershell
-py -3.12 karaoke.py install
+py -3.12 karaoke.py install --local-tools
 ```
 
 ### 3. Check the installation
@@ -47,7 +49,7 @@ python3 karaoke.py doctor
 py -3.12 karaoke.py doctor
 ```
 
-Look for `Python environment True` and `Static UI True`. Processing needs both FFmpeg and FFprobe. A missing `UVR_CLI` is expected if you use MelBand.
+Look for `Python environment True` and `Static UI True`. UVR 6 is optional. To repair just the tools, run `python3 karaoke.py doctor --fix --local-tools` or `py -3.12 karaoke.py doctor --fix --local-tools` on Windows. This leaves the application build, songs and playlists alone.
 
 ### 4. Start the studio
 
@@ -67,7 +69,23 @@ py -3.12 karaoke.py start --open
 
 The studio opens at [127.0.0.1:8000](http://127.0.0.1:8000) on the computer running the command. Omit `--open` on a headless machine. Keep the terminal open while using the studio. Press Ctrl+C to stop it.
 
-**Shortcut after cloning** — `python3 karaoke.py setup --open` combines steps 2–4. On Windows use `py -3.12 karaoke.py setup --open`. See [ARGS.md](ARGS.md) for all commands, flags and defaults.
+**Shortcut after cloning** — `python3 karaoke.py setup --local-tools --open` combines steps 2–4. On Windows use `py -3.12 karaoke.py setup --local-tools --open`. See [ARGS.md](ARGS.md) for all commands, flags and defaults.
+
+### Project folders
+
+| Folder | Contents |
+| --- | --- |
+| `runtime/<platform>/node/` | Node.js and npm from the Node.js distribution |
+| `runtime/<platform>/media/` | FFmpeg and FFprobe from the third-party `@seankit` packages on npm |
+| `runtime/cache/` | pip and npm download caches and default ML caches |
+| `.venv/`, `node_modules/` | Python and frontend dependencies |
+| `models/melband/` | Native model weights downloaded on first use |
+| `models/uvr6/` | Default model folder for a CLI placed in `engines/uvr6/` |
+| `storage/` | Library, playlists, settings and recordings |
+
+The launcher looks in its platform folders first, then `runtime/bin`, then your system PATH. It checks that Node.js is version 22 or newer and that the tools can run. If a tool fails, it repairs its pair together. Local binaries are available to the launcher and its children. A separate terminal still uses its own PATH.
+
+Automatic downloads target x64 and ARM64 Linux, macOS and Windows. On Windows ARM64 the media tools use x64 emulation. If a build is unavailable or incompatible, place compatible tools in `runtime/bin` and run `install` without `--local-tools`. Keep explicit model path overrides if you already have weights in another location.
 
 ### Separation engines
 
@@ -85,7 +103,7 @@ Settings changes apply to the next separation. Existing valid stems are reused. 
 
 ## Move a library
 
-Stop the server and copy the whole `storage/` folder, including the database and any SQLite sidecars, along with your source checkout. Reinstall in a clean directory on the destination. Exclude `.venv`, `.next`, `out`, `node_modules` and machine-specific binaries. Copy the model cache separately if needed.
+Stop the server and copy the whole `storage/` folder, including the database and any SQLite sidecars, along with your source checkout. Include `models/` to reuse your weights. Exclude `.venv`, `.next`, `out`, `node_modules`, `runtime/` and machine-specific engines. Run step 2 again in the new folder.
 
 Managed media paths are relative in SQLite and recording metadata. The API resolves them against `STORAGE_DIR`. On startup, legacy SQLite paths matching existing recording files are converted after backing up the database and affected metadata in `storage/backups`. External files registered via `local_audio_path` keep their original paths and must remain available separately. If you override `DATABASE_URL`, move that database separately too.
 

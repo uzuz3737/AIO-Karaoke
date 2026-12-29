@@ -1,0 +1,180 @@
+"""Project-local tools for the launcher. Requires only the Python standard library."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+import zipfile
+
+LOCK = json.loads(Path(__file__).with_name("tools.lock.json").read_text(encoding="utf-8"))
+WINDOWS = os.name == "nt"
+NPM = "npm.cmd" if WINDOWS else "npm"
+
+
+def target():
+    machine = platform.machine().lower()
+    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64"}.get(machine, machine)
+    return f"{sys.platform}-{arch}"
+
+
+def tool_dirs(root):
+    base = root / "runtime" / target()
+    node = base / "node"
+    return (node if WINDOWS else node / "bin", base / "media")
+
+
+def configure(root):
+    """Only affect this launcher and its children. Never modify the shell profile."""
+    node, media = tool_dirs(root)
+    bins = [node, media, root / "runtime/bin"]
+    os.environ["PATH"] = os.pathsep.join([*(str(p) for p in bins), os.environ.get("PATH", "")])
+    cache = root / "runtime/cache"
+    os.environ.update(PIP_CACHE_DIR=str(cache / "pip"), npm_config_cache=str(cache / "npm"))
+    for key, path in {
+        "XDG_CACHE_HOME": cache,
+        "TORCH_HOME": cache / "torch",
+        "HF_HOME": cache / "huggingface",
+        "MELBAND_MODELS_DIR": root / "models/melband",
+    }.items():
+        os.environ.setdefault(key, str(path))
+    # Keep external UVR installations on their existing model library.
+    bundled = root / "engines/uvr6" / ("UVR_CLI.exe" if WINDOWS else "UVR_CLI")
+    if bundled.is_file() and not any(os.getenv(k) for k in ("UVR_CLI", "UVR_PYTHON")):
+        os.environ.setdefault("UVR_MODELS_DIR", str(root / "models/uvr6"))
+
+
+def fetch(record, directory):
+    url = record["url"]
+    path = directory / url.rsplit("/", 1)[-1]
+    print("Downloading", path.name, flush=True)
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=90) as response, path.open("wb") as out:
+        while chunk := response.read(1024 * 1024):
+            digest.update(chunk)
+            out.write(chunk)
+    if digest.hexdigest() != record["sha256"]:
+        raise ValueError(f"Checksum mismatch for {path.name}. Download discarded.")
+    return path
+
+
+def extract_node(archive, work):
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(work)
+    else:
+        if not hasattr(tarfile, "data_filter"):
+            raise ValueError("Update Python to 3.11.4+ to unpack the Node.js archive safely.")
+        with tarfile.open(archive) as tar:
+            tar.extractall(work, filter="data")
+    return work / archive.name.split(".tar.gz")[0].removesuffix(".zip")
+
+
+def extract_media(archive, tool, folder):
+    filename = tool + (".exe" if WINDOWS else "")
+    with tarfile.open(archive) as tar:
+        for name, dest in [(f"bin/{filename}", filename), ("LICENSE", tool + "-LICENSE")]:
+            member = tar.getmember("package/" + name)
+            if not member.isfile():
+                raise ValueError(f"Unexpected archive entry {name}")
+            with tar.extractfile(member) as src, (folder / dest).open("wb") as out:
+                shutil.copyfileobj(src, out)
+    (folder / filename).chmod(0o755)
+
+
+def probe(executable, flag):
+    if not executable:
+        return ""
+    try:
+        result = subprocess.run([executable, flag], capture_output=True, timeout=15, check=True)
+        return result.stdout.decode(errors="replace").strip().splitlines()[0]
+    except (IndexError, OSError, subprocess.SubprocessError):
+        return ""
+
+
+def check(names, directory=None):
+    paths = {}
+    for tool in names:
+        name = NPM if tool == "npm" else tool
+        path = shutil.which(name, path=str(directory)) if directory else shutil.which(name)
+        version = probe(path, "-version" if tool.startswith("ff") else "--version")
+        if tool == "node":
+            major = version.lstrip("v").split(".")[0]
+            if not major.isdigit() or int(major) < 22:
+                version = ""
+        paths[tool] = path if version else None
+    return paths
+
+
+def install_group(root, names, destination):
+    spec = LOCK.get(target())
+    if not spec:
+        raise ValueError(
+            f"No automatic build for {target()}. Place {', '.join(names)} in runtime/bin."
+        )
+    base = destination.parent
+    base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        work = Path(tmp)
+        if "node" in names:
+            staged = extract_node(fetch(spec["node"], work), work)
+            bins = staged if WINDOWS else staged / "bin"
+        else:
+            bins = staged = work / "media"
+            staged.mkdir()
+            for name in names:
+                extract_media(fetch(spec[name], work), name, staged)
+        original = os.environ["PATH"]
+        try:
+            os.environ["PATH"] = str(bins) + os.pathsep + original
+            if not all(check(names, bins).values()):
+                raise ValueError(
+                    f"Downloaded {', '.join(names)} failed the version check on {target()}."
+                )
+        finally:
+            os.environ["PATH"] = original
+        # Do not replace a working installation until the entire group passes.
+        previous = work / "previous"
+        if destination.exists():
+            destination.rename(previous)
+        try:
+            staged.rename(destination)
+        except OSError:
+            if previous.exists():
+                previous.rename(destination)
+            raise
+
+
+def ensure_tools(root, local=False):
+    node, media = tool_dirs(root)
+    for names, folder, dest in [
+        (("node", "npm"), node, node if WINDOWS else node.parent),
+        (("ffmpeg", "ffprobe"), media, media),
+    ]:
+        paths = check(names, folder if local else None)
+        if all(paths.values()):
+            continue
+        print("Installing project copies of", ", ".join(names), flush=True)
+        install_group(root, names, dest)
+    return shutil.which(NPM)
+
+
+def seed_pip(root, python):
+    """Support minimal Python installs where venv exists but ensurepip is absent."""
+    if subprocess.run([python, "-m", "pip", "--version"], capture_output=True).returncode == 0:
+        return
+    temp = root / "runtime"
+    temp.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=temp) as tmp:
+        wheel = fetch(LOCK["pip"], Path(tmp))
+        subprocess.run(
+            [python, "-m", "pip", "install", "--no-index", "--no-deps", str(wheel)],
+            env={**os.environ, "PYTHONPATH": str(wheel)},
+            check=True,
+        )

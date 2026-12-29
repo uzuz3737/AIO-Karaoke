@@ -19,16 +19,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
-      - if: runner.os == 'macOS'
-        run: command -v ffmpeg || brew install ffmpeg
-      - run: python karaoke.py install
+      - run: python karaoke.py install --local-tools
+      - name: Use project tools for standalone tests
+        shell: python
+        run: |
+          import os
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd()))
+          from scripts.local_tools import tool_dirs
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as paths:
+              for folder in tool_dirs(Path.cwd()):
+                  print(folder, file=paths)
       - run: python karaoke.py doctor
       - run: npm run typecheck
       - if: runner.os == 'Windows'

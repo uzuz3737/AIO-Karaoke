@@ -7,7 +7,11 @@ import tempfile
 import wave
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from local_tools import configure
+
+ROOT = Path(__file__).resolve().parents[1]
+configure(ROOT)
+sys.path.insert(0, str(ROOT / "backend"))
 
 from app.services.audio import AudioService
 from app.services.separation import SeparationService

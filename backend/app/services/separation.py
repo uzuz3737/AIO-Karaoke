@@ -15,7 +15,7 @@ from typing import Any
 
 from .errors import CancellationRequested, SeparationError
 from .uvr import UVR
-from .storage import STORAGE_DIR, atomic_write_json
+from .storage import ROOT_DIR, STORAGE_DIR, atomic_write_json
 
 DEFAULT_MODEL = "melband-roformer-kim-vocals"
 SETTINGS_PATH = STORAGE_DIR / "settings.json"
@@ -234,6 +234,7 @@ def _separate_in_process(
             "progress": False,
         }
         if models_dir:
+            Path(models_dir).mkdir(parents=True, exist_ok=True)
             options["models_dir"] = models_dir
         _session = MelBandRoformerSession(**options).load()
 
@@ -300,7 +301,7 @@ class SeparationService:
         self.engine = settings["engine"]
         self.model_name = settings["model_name"]
         self.device = settings["device"]
-        self.models_dir = os.getenv("MELBAND_MODELS_DIR") or None
+        self.models_dir = os.getenv("MELBAND_MODELS_DIR") or str(ROOT_DIR / "models/melband")
 
     def _stop_timer(self):
         if self._idle:

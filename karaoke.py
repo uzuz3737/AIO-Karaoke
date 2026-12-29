@@ -1,12 +1,17 @@
 """Source installer and single-server launcher for Linux, Windows and macOS."""
 
 import argparse
+from importlib.util import find_spec
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import venv
+import zipfile
+
+from scripts import local_tools
 
 ROOT = Path(__file__).resolve().parent
 ENV = ROOT / ".venv"
@@ -19,8 +24,19 @@ def run(*args, **kwargs):
 
 
 def doctor():
-    for name in ("ffmpeg", "ffprobe", "node", "npm", "UVR_CLI"):
-        print(name, shutil.which(name) or "not found")
+    paths = local_tools.check(("ffmpeg", "ffprobe", "node", "npm"))
+    for name, path in paths.items():
+        print(name, path or "missing or incompatible")
+    if not all(paths.values()):
+        print("Repair missing tools with: python karaoke.py doctor --fix")
+    bundled = ROOT / "engines/uvr6" / ("UVR_CLI.exe" if os.name == "nt" else "UVR_CLI")
+    uvr = (
+        os.getenv("UVR_PYTHON")
+        or os.getenv("UVR_CLI")
+        or (str(bundled) if bundled.is_file() else "UVR_CLI")
+    )
+    print("UVR 6 (optional)", shutil.which(uvr) or "not configured")
+    print("MelBand models", os.environ["MELBAND_MODELS_DIR"])
     print("Python environment", PYTHON.is_file(), "Static UI", UI.is_file())
     print("Free space (GiB)", shutil.disk_usage(ROOT).free // 2**30)
 
@@ -39,19 +55,46 @@ def main():
     )
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--open", action="store_true", help="Open the studio in the local browser")
+    parser.add_argument("--fix", action="store_true", help="Install missing tools with doctor")
+    parser.add_argument(
+        "--local-tools",
+        action="store_true",
+        help="Install project copies even when system tools are available",
+    )
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Choose a port from 1 to 65535")
+    if args.fix and args.command != "doctor":
+        parser.error("--fix is for doctor. Setup and install already repair missing tools.")
+    installing = args.command in ("setup", "install")
+    if args.local_tools and not (installing or args.fix):
+        parser.error("Use --local-tools with setup, install or doctor --fix.")
     os.chdir(ROOT)
-    os.environ["PATH"] = str(ROOT / "runtime/bin") + os.pathsep + os.environ.get("PATH", "")
+    local_tools.configure(ROOT)
+    if installing and args.ml and not shutil.which("git"):
+        parser.error("Native MelBand needs Git on PATH. Install Git or omit --ml.")
+    if installing or args.fix:
+        try:
+            npm = local_tools.ensure_tools(ROOT, local=args.local_tools)
+        except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as exc:
+            parser.error(
+                f"Local tools installation failed: {exc}. Check connectivity and disk space, "
+                "or supply working executables in runtime/bin."
+            )
     if args.command == "doctor":
         doctor()
         return
-    if args.command in ("setup", "install"):
-        npm = shutil.which("npm")
+    if installing:
         if not npm:
             parser.error("Install Node.js 22+ with npm to build the user interface.")
-        venv.create(ENV, with_pip=True)
+        if find_spec("ensurepip") is not None:
+            venv.create(ENV, with_pip=True)
+        else:
+            venv.create(ENV, with_pip=False)
+            try:
+                local_tools.seed_pip(ROOT, PYTHON)
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                parser.error(f"Could not install pip into .venv: {exc}")
         requirements = "requirements-ml.txt" if args.ml else "requirements.txt"
         run(PYTHON, "-m", "pip", "install", "-r", ROOT / "backend" / requirements)
         run(npm, "ci", "--no-fund", "--no-audit")
