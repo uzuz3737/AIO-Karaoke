@@ -1,531 +1,422 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Playback } from "../hooks/usePlayback";
 import { api } from "../lib/api";
 import { formatAudioSpec, formatDuration } from "../lib/format";
 import type { AudioMode, Recording } from "../types";
-import {
-  MaximizeIcon,
-  MicIcon,
-  MinimizeIcon,
-  MusicIcon,
-  PauseIcon,
-  PlayIcon,
-  VolumeIcon,
-  VolumeMuteIcon,
-} from "./Icons";
+import { MaximizeIcon, MicIcon, PauseIcon, PlayIcon, VolumeIcon, VolumeMuteIcon } from "./Icons";
 
-const MODE_OPTIONS: Array<{
-  id: AudioMode;
-  label: string;
-  description: string;
-}> = [
-  { id: "full", label: "Full V+I", description: "Original mix" },
-  { id: "instrumental", label: "Instrumental", description: "Karaoke mode" },
-  { id: "vocals", label: "Vocals", description: "Guide track" },
-];
+type Props = {
+  player: Playback;
+  mini: boolean;
+  onLibrary: () => void;
+  onQueue: () => void;
+  report: (message: string) => void;
+};
+const modes = { instrumental: "Karaoke", full: "Original", vocals: "Vocals" };
 
-export default function KaraokePlayer({ recording }: { recording: Recording }) {
-  const playerRef = useRef<HTMLDivElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const fullAudioRef = useRef<HTMLAudioElement>(null);
-  const instrumentalAudioRef = useRef<HTMLAudioElement>(null);
-  const vocalsAudioRef = useRef<HTMLAudioElement>(null);
-
-  const [mode, setMode] = useState<AudioMode>("instrumental");
-  const [videoAvailable, setVideoAvailable] = useState(true);
-  const [audioFallback, setAudioFallback] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(recording.duration ?? 0);
-  const [volume, setVolume] = useState(0.9);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-
-  const useVideo = videoAvailable && !audioFallback;
-  const spec = formatAudioSpec(recording);
-
-  const getStemRefs = useCallback(() => {
-    return {
-      full: fullAudioRef.current,
-      instrumental: instrumentalAudioRef.current,
-      vocals: vocalsAudioRef.current,
-    };
-  }, []);
-
-  const applyVolumeAndMute = useCallback(
-    (activeMode: AudioMode, nextVolume: number, nextMuted: boolean) => {
-      const stems = getStemRefs();
-      const map: Array<[AudioMode, HTMLAudioElement | null]> = [
-        ["full", stems.full],
-        ["instrumental", stems.instrumental],
-        ["vocals", stems.vocals],
-      ];
-      for (const [key, audio] of map) {
-        if (!audio) continue;
-        audio.volume = nextVolume;
-        audio.muted = nextMuted || key !== activeMode;
-      }
-    },
-    [getStemRefs]
-  );
-
+// Keep the next deck mounted when it becomes current. Only the instrumental
+// drives transport, so a missing video or a second stem ending cannot skip a song.
+function Deck({
+  recording: r,
+  active,
+  playing,
+  mode,
+  volume,
+  guide,
+  onTime,
+  onEnd,
+  blocked,
+  failed,
+}: {
+  recording: Recording;
+  active: boolean;
+  playing: boolean;
+  mode: AudioMode;
+  volume: number;
+  guide: number;
+  onTime: (n: number) => void;
+  onEnd: () => void;
+  blocked: () => void;
+  failed: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const [video, setVideo] = useState(!!r.local_audio_path);
+  const [broken, setBroken] = useState(false);
+  const [missing, setMissing] = useState<AudioMode[]>([]);
+  const unavailable = broken || missing.includes(mode);
+  // Callbacks reflect the latest queue without restarting playback on edits.
+  const cb = useRef({ blocked, failed });
   useEffect(() => {
-    applyVolumeAndMute(mode, volume, isMuted);
-  }, [mode, volume, isMuted, applyVolumeAndMute]);
-
-  const pauseAllAudio = useCallback(() => {
-    const stems = getStemRefs();
-    stems.full?.pause();
-    stems.instrumental?.pause();
-    stems.vocals?.pause();
-  }, [getStemRefs]);
-
-  const syncAllAudioToTime = useCallback(
-    (targetTime: number, threshold = 0.08) => {
-      const stems = getStemRefs();
-      for (const audio of [stems.full, stems.instrumental, stems.vocals]) {
-        if (!audio || audio.readyState < 1) continue;
-        if (Math.abs(audio.currentTime - targetTime) > threshold) {
-          audio.currentTime = targetTime;
-        }
-      }
-    },
-    [getStemRefs]
-  );
-
-  const activateAudioFallback = useCallback(() => {
-    setAudioFallback(true);
-    pauseAllAudio();
-    setPlaying(false);
-  }, [pauseAllAudio]);
-
-  const handleTogglePlay = useCallback(() => {
-    const video = videoRef.current;
-    const stems = getStemRefs();
-    const activeAudio = stems[mode];
-
-    if (useVideo && video) {
-      if (video.paused) {
-        syncAllAudioToTime(video.currentTime, 0.05);
-        void video.play().catch(() => {
-          setPlaying(false);
-        });
-      } else {
-        video.pause();
-      }
+    cb.current = { blocked, failed };
+  });
+  useEffect(() => {
+    const media = Array.from(root.current!.querySelectorAll<HTMLMediaElement>("audio,video"));
+    const clock = media[0];
+    if (!active || !playing) return;
+    if (unavailable) {
+      cb.current.failed();
       return;
     }
-
-    if (!activeAudio) return;
-    if (activeAudio.paused) {
-      syncAllAudioToTime(activeAudio.currentTime, 0.05);
-      for (const audio of [stems.full, stems.instrumental, stems.vocals]) {
-        if (audio) void audio.play().catch(() => setPlaying(false));
-      }
-      setPlaying(true);
-    } else {
-      pauseAllAudio();
-      setPlaying(false);
+    let disposed = false;
+    if (clock.ended) for (const el of media) el.currentTime = 0;
+    for (const el of media) {
+      if (el.error) continue;
+      void el.play().catch((error) => {
+        if (disposed || error.name === "AbortError" || el.tagName === "VIDEO") return;
+        if (error.name === "NotAllowedError") cb.current.blocked();
+        else if (el === clock) setBroken(true);
+      });
     }
-  }, [getStemRefs, mode, useVideo, syncAllAudioToTime, pauseAllAudio]);
-
-  const handleSeek = useCallback(
-    (nextTime: number) => {
-      setCurrentTime(nextTime);
-      const video = videoRef.current;
-      if (useVideo && video) {
-        video.currentTime = nextTime;
-      }
-      syncAllAudioToTime(nextTime, 0);
-    },
-    [useVideo, syncAllAudioToTime]
-  );
-
-  const handleModeChange = useCallback(
-    (nextMode: AudioMode) => {
-      if (nextMode === mode) return;
-      const stems = getStemRefs();
-      const currentAudio = stems[mode];
-      const nextAudio = stems[nextMode];
-
-      if (!useVideo && currentAudio && nextAudio) {
-        const position = currentAudio.currentTime;
-        if (nextAudio.readyState >= 1) {
-          nextAudio.currentTime = position;
-        }
-        if (!currentAudio.paused && nextAudio.paused) {
-          void nextAudio.play().catch(() => {});
-        }
-      } else if (useVideo && videoRef.current) {
-        syncAllAudioToTime(videoRef.current.currentTime, 0.05);
-      }
-
-      setMode(nextMode);
-    },
-    [mode, useVideo, getStemRefs, syncAllAudioToTime]
-  );
-
-  const handleToggleFullscreen = useCallback(async () => {
-    const container = playerRef.current;
-    if (!container) return;
-    try {
-      if (document.fullscreenElement === container) {
-        await document.exitFullscreen();
-      } else if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else if (container.requestFullscreen) {
-        await container.requestFullscreen();
-      }
-    } catch {
-      // Browser rejected fullscreen request
-    }
-  }, []);
-
-  useEffect(() => {
-    function onFullscreenChange() {
-      setIsFullscreen(document.fullscreenElement === playerRef.current);
-    }
-    document.addEventListener("fullscreenchange", onFullscreenChange);
-    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
-  }, []);
-
-  // Keyboard shortcuts: Space (play/pause), M (toggle Instrumental / Full V+I), F (fullscreen)
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      if (event.code === "Space" && target?.tagName !== "BUTTON") {
-        event.preventDefault();
-        handleTogglePlay();
-      } else if (event.key.toLowerCase() === "m" && !event.metaKey && !event.ctrlKey) {
-        event.preventDefault();
-        handleModeChange(mode === "instrumental" ? "full" : "instrumental");
-      } else if (event.key.toLowerCase() === "f" && !event.metaKey && !event.ctrlKey) {
-        event.preventDefault();
-        void handleToggleFullscreen();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleTogglePlay, handleModeChange, handleToggleFullscreen, mode]);
-
-  const progressPercent =
-    duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
-
+    return () => {
+      disposed = true;
+      for (const el of media) el.pause();
+    };
+  }, [active, playing, unavailable]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const [music, full, vocals] = root.current!.querySelectorAll("audio");
+    const gains = [
+      mode === "instrumental" ? 1 : 0,
+      mode === "full" ? 1 : 0,
+      mode === "vocals" ? 1 : mode === "instrumental" ? guide : 0,
+    ];
+    [music, full, vocals].forEach((el, i) => {
+      el.volume = volume * gains[i];
+      el.muted = !volume || !gains[i];
+    });
+  }, [active, volume, guide, mode]);
+  function sync(clock: HTMLAudioElement, force = false) {
+    if (!active) return;
+    onTime(clock.currentTime);
+    root.current?.querySelectorAll<HTMLMediaElement>("audio,video").forEach((el) => {
+      if (el === clock || el.error || !el.readyState) return;
+      if (force || Math.abs(el.currentTime - clock.currentTime) > 0.1)
+        el.currentTime = clock.currentTime;
+      if (!clock.paused && !el.ended && el.paused) void el.play().catch(() => {});
+    });
+  }
+  function hold() {
+    if (active)
+      root.current
+        ?.querySelectorAll<HTMLMediaElement>("audio:not(:first-child),video")
+        .forEach((el) => el.pause());
+  }
   return (
-    <div
-      ref={playerRef}
-      className={isFullscreen ? "studio-player is-fullscreen" : "studio-player"}
-    >
-      <div className="stage-viewport">
-        {useVideo && (
-          <video
-            ref={videoRef}
-            className="stage-video"
-            src={api.videoUrl(recording.id)}
-            poster={recording.thumbnail_url ?? undefined}
-            muted
-            playsInline
-            preload="metadata"
-            aria-label={`Video stage for ${recording.title}`}
-            onClick={handleTogglePlay}
-            onError={() => {
-              setVideoAvailable(false);
-              pauseAllAudio();
-              setPlaying(false);
-            }}
-            onLoadedMetadata={(event) => {
-              const videoDuration = event.currentTarget.duration;
-              if (Number.isFinite(videoDuration) && videoDuration > 0) {
-                setDuration(videoDuration);
-              }
-            }}
-            onPlay={() => {
-              const video = videoRef.current;
-              const stems = getStemRefs();
-              if (video) syncAllAudioToTime(video.currentTime, 0.08);
-              for (const audio of [stems.full, stems.instrumental, stems.vocals]) {
-                if (audio) void audio.play().catch(() => activateAudioFallback());
-              }
-              setPlaying(true);
-            }}
-            onPause={() => {
-              pauseAllAudio();
-              setPlaying(false);
-            }}
-            onSeeked={() => {
-              const video = videoRef.current;
-              if (video) {
-                setCurrentTime(video.currentTime);
-                syncAllAudioToTime(video.currentTime, 0.05);
-              }
-            }}
-            onTimeUpdate={() => {
-              const video = videoRef.current;
-              if (video) {
-                setCurrentTime(video.currentTime);
-                syncAllAudioToTime(video.currentTime, 0.12);
-              }
-            }}
-            onEnded={() => {
-              pauseAllAudio();
-              setPlaying(false);
-            }}
-          />
-        )}
-
-        {!useVideo && (
-          <div className="stage-artwork" onClick={handleTogglePlay}>
-            {recording.thumbnail_url ? (
-              <>
-                <img
-                  src={recording.thumbnail_url}
-                  alt=""
-                  className="stage-artwork-blur"
-                />
-                <div className="stage-artwork-scrim" />
-                <img
-                  src={recording.thumbnail_url}
-                  alt=""
-                  className="stage-artwork-cover"
-                />
-              </>
-            ) : (
-              <div className="stage-artwork-fallback">
-                <div className="stage-glyph">
-                  <MicIcon size={36} />
-                </div>
-                <span>Audio-only track</span>
+    <div ref={root} hidden={!active} data-active={active} className="deck">
+      <audio
+        src={api.audioUrl(r.id, "instrumental")}
+        preload="auto"
+        onTimeUpdate={(e) => sync(e.currentTarget)}
+        onSeeked={(e) => sync(e.currentTarget, true)}
+        onWaiting={hold}
+        onPlaying={(e) => sync(e.currentTarget)}
+        onError={() => setBroken(true)}
+        onEnded={() => {
+          if (active && playing) onEnd();
+        }}
+      />
+      <audio
+        src={api.audioUrl(r.id, "normalized")}
+        preload={active ? "auto" : "metadata"}
+        onError={() => setMissing((list) => [...list, "full"])}
+      />
+      <audio
+        src={api.audioUrl(r.id, "vocals")}
+        preload={active ? "auto" : "metadata"}
+        onError={() => setMissing((list) => [...list, "vocals"])}
+      />
+      {video ? (
+        <video
+          muted
+          playsInline
+          className="stage-video"
+          preload="auto"
+          src={api.videoUrl(r.id)}
+          poster={r.thumbnail_url ?? undefined}
+          onError={() => setVideo(false)}
+        />
+      ) : (
+        <div className="stage-artwork">
+          {r.thumbnail_url ? (
+            <>
+              <img src={r.thumbnail_url} alt="" className="stage-artwork-blur" />
+              <div className="stage-artwork-scrim" />
+              <img src={r.thumbnail_url} alt="" className="stage-artwork-cover" />
+            </>
+          ) : (
+            <div className="stage-artwork-fallback">
+              <div className="stage-glyph">
+                <MicIcon size={38} />
               </div>
-            )}
-          </div>
-        )}
+              <strong>{r.title}</strong>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
+export default function KaraokePlayer({ player: p, mini, onLibrary, onQueue, report }: Props) {
+  const root = useRef<HTMLDivElement>(null);
+  const [mode, setMode] = useState<AudioMode>("instrumental");
+  const [volume, setVolume] = useState(0.9);
+  const [guide, setGuide] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [time, setTime] = useState(0);
+  const tv = useRef<Window | null>(null);
+  const r = p.recording;
+  const singer = p.session.current?.singer;
+  const next = p.session.queue.find((e) => p.find(e));
+  const duration = r?.duration ?? 0;
+  useEffect(() => {
+    setTime(0);
+  }, [p.turn]);
+  function fullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void root.current?.requestFullscreen?.().catch(() => report("Fullscreen unavailable."));
+  }
+  function openTV() {
+    const w = window.open("", "karaoke-stage", "popup,width=1000,height=640");
+    if (!w) {
+      report("Allow pop-ups for the TV display.");
+      return;
+    }
+    tv.current = w;
+    const doc = w.document;
+    doc.title = "AIO Karaoke · Stage";
+    doc.body.style.cssText =
+      "margin:0;background:#08090c;color:white;text-align:center;font:600 2.8vw system-ui;display:grid;align-content:center;height:100vh";
+    const video = doc.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.style.cssText = "width:100%;height:78vh;object-fit:contain";
+    const title = doc.createElement("div"),
+      subtitle = doc.createElement("div");
+    subtitle.style.cssText = "color:#b8f35a;font-size:2vw";
+    doc.body.replaceChildren(video, title, subtitle);
+    doc.body.ondblclick = () =>
+      doc.fullscreenElement ? doc.exitFullscreen() : doc.body.requestFullscreen();
+    w.focus();
+  }
+  useEffect(
+    () => () => {
+      tv.current?.close();
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!r) {
+      tv.current?.close();
+      return;
+    }
+    const timer = setInterval(() => {
+      const w = tv.current;
+      if (!w || w.closed) return;
+      const doc = w.document;
+      const mirror = doc.querySelector("video");
+      if (!mirror) return;
+      const original = root.current?.querySelector<HTMLVideoElement>('[data-active="true"] video');
+      mirror.hidden = !original;
+      if (original) {
+        if (mirror.src !== original.src) mirror.src = original.src;
+        if (mirror.readyState && Math.abs(mirror.currentTime - original.currentTime) > 0.16)
+          mirror.currentTime = original.currentTime;
+        if (original.paused) mirror.pause();
+        else if (mirror.paused) void mirror.play().catch(() => {});
+      } else if (!mirror.paused) mirror.pause();
+      doc.body.children[1].textContent = [singer, r.title].filter(Boolean).join(" · ");
+      doc.body.children[2].textContent = p.delay
+        ? "Starting in " + p.delay
+        : p.next
+          ? "Up next · " + [next?.singer, p.next.title].filter(Boolean).join(" · ")
+          : "";
+    }, 250);
+    return () => clearInterval(timer);
+  }, [r, singer, p.next, p.delay, next]);
+  useEffect(() => {
+    if (!r) return;
+    function keys(e: KeyboardEvent) {
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.repeat ||
+        (e.target as HTMLElement)?.closest("input,textarea,select,button,[contenteditable]")
+      )
+        return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        p.toggle();
+      }
+      if (e.key.toLowerCase() === "f") fullscreen();
+      if (e.key.toLowerCase() === "m") setMode((m) => (m === "full" ? "instrumental" : "full"));
+    }
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  });
+  if (!r) return null;
+  return (
+    <div ref={root} className={"studio-player" + (mini ? " mini" : "")}>
+      <div className="stage-viewport" onClick={p.toggle}>
+        {[r, p.next].map(
+          (song, i) =>
+            song && (
+              <Deck
+                key={[p.turn + i, song.id].join("-")}
+                recording={song}
+                active={!i}
+                playing={p.playing}
+                mode={mode}
+                volume={muted ? 0 : volume}
+                guide={guide}
+                onTime={setTime}
+                onEnd={() => p.advance("ended")}
+                failed={() => {
+                  report("Cannot play " + song.title + ". Check the selected stem.");
+                  p.advance("error");
+                }}
+                blocked={() => {
+                  p.pause();
+                  report("Press play to allow playback in this browser.");
+                }}
+              />
+            ),
+        )}
         <div className="stage-top-overlay">
           <span className="pill pill-stage">
-            {mode === "instrumental" ? (
-              <MicIcon size={12} />
-            ) : (
-              <MusicIcon size={12} />
-            )}
-            <span>
-              {mode === "instrumental"
-                ? "Karaoke · Instrumental"
-                : mode === "vocals"
-                  ? "Vocals guide"
-                  : "Full V+I"}
-            </span>
+            {p.delay ? "Starting in " + p.delay : modes[mode]}
           </span>
         </div>
       </div>
-
-      {/* Hidden synchronized stems */}
-      <audio
-        ref={fullAudioRef}
-        src={api.audioUrl(recording.id, "normalized")}
-        preload="auto"
-        muted={isMuted || mode !== "full"}
-        onLoadedMetadata={(event) => {
-          if (!useVideo && Number.isFinite(event.currentTarget.duration)) {
-            setDuration(event.currentTarget.duration);
-          }
-        }}
-        onTimeUpdate={(event) => {
-          if (!useVideo && mode === "full") {
-            setCurrentTime(event.currentTarget.currentTime);
-          }
-        }}
-        onEnded={() => {
-          if (useVideo) videoRef.current?.pause();
-          pauseAllAudio();
-          setPlaying(false);
-        }}
-        onError={() => {
-          if (useVideo) activateAudioFallback();
-        }}
-      />
-      <audio
-        ref={instrumentalAudioRef}
-        src={api.audioUrl(recording.id, "instrumental")}
-        preload="auto"
-        muted={isMuted || mode !== "instrumental"}
-        onLoadedMetadata={(event) => {
-          if (!useVideo && Number.isFinite(event.currentTarget.duration)) {
-            setDuration(event.currentTarget.duration);
-          }
-        }}
-        onTimeUpdate={(event) => {
-          if (!useVideo && mode === "instrumental") {
-            setCurrentTime(event.currentTarget.currentTime);
-          }
-        }}
-        onEnded={() => {
-          if (useVideo) videoRef.current?.pause();
-          pauseAllAudio();
-          setPlaying(false);
-        }}
-        onError={() => {
-          if (useVideo) activateAudioFallback();
-        }}
-      />
-      <audio
-        ref={vocalsAudioRef}
-        src={api.audioUrl(recording.id, "vocals")}
-        preload="auto"
-        muted={isMuted || mode !== "vocals"}
-        onTimeUpdate={(event) => {
-          if (!useVideo && mode === "vocals") {
-            setCurrentTime(event.currentTarget.currentTime);
-          }
-        }}
-        onEnded={() => {
-          if (useVideo) videoRef.current?.pause();
-          pauseAllAudio();
-          setPlaying(false);
-        }}
-      />
-
       <div className="stage-controls">
         <div className="stage-meta-row">
-          <div className="stage-track-info">
-            <h2>{recording.title}</h2>
-            <p>{recording.artist || "Unknown artist"}</p>
-          </div>
-          <div className="stage-specs">
-            {spec && <span className="pill pill-subtle mono">{spec}</span>}
-            {recording.model_name && (
-              <span className="pill pill-subtle">{recording.model_name}</span>
-            )}
-          </div>
+          <button className="stage-track-info title-link" onClick={onLibrary}>
+            <h2>{r.title}</h2>
+            <p>{[singer, r.artist, formatAudioSpec(r)].filter(Boolean).join(" · ")}</p>
+          </button>
+          <button className="btn btn-secondary btn-sm upcoming" onClick={onQueue}>
+            {p.delay
+              ? "Starting in " + p.delay
+              : p.next
+                ? "Next · " + [next?.singer, p.next.title].filter(Boolean).join(" · ")
+                : "Up next"}
+          </button>
         </div>
-
         <div className="scrubber-row">
-          <span className="timecode mono">{formatDuration(currentTime)}</span>
+          <span className="timecode mono">{formatDuration(time)}</span>
           <input
             type="range"
             className="scrubber"
             min={0}
-            max={duration || 0}
-            step={0.1}
-            value={Math.min(currentTime, duration || 0)}
-            disabled={duration <= 0}
+            max={duration}
+            value={Math.min(time, duration)}
+            step=".1"
             aria-label="Seek position"
-            style={{ "--fill": `${progressPercent}%` } as React.CSSProperties}
-            onChange={(event) => handleSeek(Number(event.target.value))}
+            style={
+              { "--fill": (duration ? (time / duration) * 100 : 0) + "%" } as React.CSSProperties
+            }
+            onChange={(e) => {
+              const target = Number(e.target.value);
+              setTime(target);
+              root.current
+                ?.querySelectorAll<HTMLMediaElement>(
+                  '[data-active="true"] audio,[data-active="true"] video',
+                )
+                .forEach((el) => {
+                  if (el.readyState) el.currentTime = target;
+                });
+            }}
           />
           <span className="timecode mono">{formatDuration(duration)}</span>
         </div>
-
         <div className="transport-row">
           <div className="transport-left">
             <button
-              type="button"
-              className="play-button"
-              aria-label={playing ? "Pause playback" : "Start playback"}
-              onClick={handleTogglePlay}
+              className="icon-btn"
+              aria-label="Previous song"
+              disabled={!p.session.history.length}
+              onClick={p.previous}
             >
-              {playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+              |◀
             </button>
-
+            <button
+              className="play-button"
+              aria-label={p.playing ? "Pause playback" : "Start playback"}
+              onClick={p.toggle}
+            >
+              {p.playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+            </button>
+            <button
+              className="icon-btn"
+              aria-label="Next song"
+              disabled={!p.next}
+              onClick={() => p.advance()}
+            >
+              ▶|
+            </button>
             <div className="volume-control">
               <button
-                type="button"
                 className="icon-btn"
-                aria-label={isMuted || volume === 0 ? "Unmute" : "Mute"}
-                onClick={() => setIsMuted((prev) => !prev)}
+                aria-label={muted ? "Unmute" : "Mute"}
+                onClick={() => setMuted(!muted)}
               >
-                {isMuted || volume === 0 ? (
-                  <VolumeMuteIcon size={17} />
-                ) : (
-                  <VolumeIcon size={17} />
-                )}
+                {muted ? <VolumeMuteIcon size={16} /> : <VolumeIcon size={16} />}
               </button>
               <input
-                type="range"
                 className="volume-slider"
-                min={0}
-                max={1}
-                step={0.01}
-                value={isMuted ? 0 : volume}
+                type="range"
+                min="0"
+                max="1"
+                step=".01"
                 aria-label="Volume"
-                style={
-                  {
-                    "--fill": `${(isMuted ? 0 : volume) * 100}%`,
-                  } as React.CSSProperties
-                }
-                onChange={(event) => {
-                  const next = Number(event.target.value);
-                  setVolume(next);
-                  if (next > 0 && isMuted) setIsMuted(false);
+                value={muted ? 0 : volume}
+                style={{ "--fill": (muted ? 0 : volume * 100) + "%" } as React.CSSProperties}
+                onChange={(e) => {
+                  setVolume(+e.target.value);
+                  setMuted(false);
                 }}
               />
             </div>
           </div>
-
           <div className="transport-right">
-            <div
-              className="stem-switcher"
-              role="group"
-              aria-label="Audio stem mode"
-            >
-              {MODE_OPTIONS.map((option) => (
+            <div className="stem-switcher">
+              {(Object.keys(modes) as AudioMode[]).map((key) => (
                 <button
-                  key={option.id}
-                  type="button"
-                  className={
-                    mode === option.id ? "stem-pill active" : "stem-pill"
-                  }
-                  aria-pressed={mode === option.id}
-                  title={option.description}
-                  onClick={() => handleModeChange(option.id)}
+                  key={key}
+                  className={"stem-pill" + (mode === key ? " active" : "")}
+                  aria-pressed={mode === key}
+                  onClick={() => setMode(key)}
                 >
-                  {option.label}
+                  {modes[key]}
                 </button>
               ))}
             </div>
-
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-              title={isFullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)"}
-              onClick={() => void handleToggleFullscreen()}
-            >
-              {isFullscreen ? (
-                <MinimizeIcon size={17} />
-              ) : (
-                <MaximizeIcon size={17} />
-              )}
+            <button className="icon-btn" aria-label="Fullscreen" onClick={fullscreen}>
+              <MaximizeIcon size={16} />
             </button>
           </div>
         </div>
-
-        <div className="stage-hints">
-          <span>
-            <kbd>Space</kbd> Play / Pause
-          </span>
-          <span>
-            <kbd>M</kbd> Toggle Instrumental / Full
-          </span>
-          <span>
-            <kbd>F</kbd> Fullscreen
-          </span>
-          {(!videoAvailable || audioFallback) && (
-            <span className="hint-warn">
-              {!videoAvailable
-                ? "Audio-only source (no video stream)"
-                : "Switched to audio-only playback"}
-            </span>
+        <div className="row-tools stage-extras">
+          {mode === "instrumental" && (
+            <label>
+              Guide {Math.round(guide * 100)}%{" "}
+              <input
+                aria-label="Guide vocal level"
+                type="range"
+                min="0"
+                max="1"
+                step=".01"
+                value={guide}
+                onChange={(e) => setGuide(+e.target.value)}
+              />
+            </label>
           )}
+          <button className="btn btn-secondary btn-sm" onClick={openTV}>
+            TV display ↗
+          </button>
         </div>
       </div>
     </div>

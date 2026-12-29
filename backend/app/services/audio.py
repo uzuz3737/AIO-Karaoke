@@ -170,6 +170,12 @@ class AudioService:
             if progress:
                 progress(100)
             return info
+        except asyncio.CancelledError:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+            temporary.unlink(missing_ok=True)
+            raise
         except CancellationRequested:
             temporary.unlink(missing_ok=True)
             raise

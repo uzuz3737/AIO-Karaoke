@@ -6,6 +6,7 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from ..services.storage import STORAGE_DIR, ensure_storage
+from .portable import migrate_paths
 
 ensure_storage()
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{STORAGE_DIR / 'karaoke.db'}")
@@ -43,18 +44,22 @@ def initialize_database() -> None:
             "model_name": "VARCHAR(100)",
             "model_version": "VARCHAR(100)",
         },
-        "processing_jobs": {"cancel_requested": "BOOLEAN DEFAULT 0"},
+        "processing_jobs": {
+            "metrics": "JSON",
+            "started_at": "DATETIME",
+            "cancel_requested": "BOOLEAN DEFAULT 0",
+        },
     }
     with engine.begin() as connection:
         for table, columns in additions.items():
-            existing = {
-                row[1] for row in connection.exec_driver_sql(f"PRAGMA table_info({table})")
-            }
+            existing = {row[1] for row in connection.exec_driver_sql(f"PRAGMA table_info({table})")}
             for name, declaration in columns.items():
                 if name not in existing:
                     connection.exec_driver_sql(
                         f"ALTER TABLE {table} ADD COLUMN {name} {declaration}"
                     )
+
+    migrate_paths(engine)
 
 
 def get_db() -> Iterator[Session]:

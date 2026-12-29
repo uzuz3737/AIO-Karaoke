@@ -132,7 +132,7 @@ def test_successful_pipeline_with_mocked_separation(tmp_path: Path) -> None:
             assert Path(saved["instrumental_path"]).is_file()
             metadata_path = Path(saved["vocals_path"]).parents[1] / "metadata.json"
             metadata = json.loads(metadata_path.read_text())
-            assert metadata["vocals"] == saved["vocals_path"]
+            assert metadata["vocals"] == "/".join(Path(saved["vocals_path"]).parts[-4:])
             assert metadata["model_name"] == "mock-kim"
             for stem in ("normalized", "vocals", "instrumental"):
                 audio = client.get(f"/api/recordings/{recording['id']}/audio/{stem}")

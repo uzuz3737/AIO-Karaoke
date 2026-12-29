@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { requestJson } from "../lib/api";
+import { useEffect, useMemo, useState } from "react";
 import { useJobProgress } from "../hooks/useJobProgress";
 import {
   JOB_STATUS_LABELS,
   PIPELINE_STEPS,
   formatRelativeTime,
+  formatDuration,
   formatStageLabel,
   getPipelineStepIndex,
   isJobActive,
@@ -14,13 +16,7 @@ import {
 } from "../lib/format";
 import type { ProcessingJob, QueueFilter, Recording } from "../types";
 import ConfirmButton from "./ConfirmButton";
-import {
-  AlertIcon,
-  CheckIcon,
-  PlayIcon,
-  QueueIcon,
-  RefreshIcon,
-} from "./Icons";
+import { AlertIcon, CheckIcon, PlayIcon, QueueIcon, RefreshIcon } from "./Icons";
 
 interface QueueViewProps {
   jobs: ProcessingJob[];
@@ -64,16 +60,14 @@ export default function QueueView({
         <div>
           <h2>Processing queue</h2>
           <p className="panel-subtitle">
-            Real-time progress updates via WebSocket for active jobs.
+            {activeCount} active · {jobs.filter((j) => j.status === "completed").length} completed ·{" "}
+            {jobs.filter((j) => j.status === "failed").length} failed ·{" "}
+            {jobs.filter((j) => j.status === "cancelled").length} cancelled
           </p>
         </div>
 
         <div className="panel-actions">
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={onRefresh}
-          >
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onRefresh}>
             <RefreshIcon size={14} />
             <span>Refresh</span>
           </button>
@@ -88,6 +82,7 @@ export default function QueueView({
         </div>
       </div>
 
+      <Resources />
       <div className="filter-pills" role="tablist" aria-label="Filter jobs">
         {(
           [
@@ -173,10 +168,12 @@ function JobCard({
   const { job: current, socketState } = useJobProgress(job, onCompleted);
   const active = isJobActive(current);
   const stepIndex = getPipelineStepIndex(current.current_stage, current.status);
+  const m = current.metrics;
+  const separating =
+    current.status === "running" && current.current_stage.startsWith("separating_vocals");
+  const unknown = separating && m?.percent == null;
   const readyRecording =
-    current.status === "completed" && recording && isRecordingReady(recording)
-      ? recording
-      : null;
+    current.status === "completed" && recording && isRecordingReady(recording) ? recording : null;
 
   return (
     <article className={`job-card status-${current.status}`}>
@@ -201,7 +198,7 @@ function JobCard({
           </div>
         </div>
 
-        <span className="job-percent mono">{current.progress}%</span>
+        <span className="job-percent mono">{unknown ? "Working…" : current.progress + "%"}</span>
       </div>
 
       <div
@@ -210,14 +207,51 @@ function JobCard({
         aria-label={`Job progress: ${current.progress}%`}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={current.progress}
+        aria-valuenow={unknown ? undefined : current.progress}
       >
         <div
-          className={`progress-fill status-${current.status}`}
+          className={`progress-fill ${unknown ? "indeterminate" : ""} status-${current.status}`}
           style={{ width: `${current.progress}%` }}
         />
       </div>
 
+      {current.started_at && (
+        <div className="metrics mono">
+          <Elapsed start={current.started_at} stop={active ? undefined : current.updated_at} />
+          {m && (
+            <>
+              <span>
+                {m.engine === "uvr6" ? "UVR 6" : "MelBand"} · {m.model}
+              </span>
+              <span>Device · {m.device}</span>
+              {separating && m.chunk != null && (
+                <span>
+                  Chunk {m.chunk}
+                  {m.total_chunks ? " / ~" + m.total_chunks : ""}
+                </span>
+              )}
+              {separating && m.eta_seconds != null && (
+                <span>Est. {formatDuration(m.eta_seconds)} left in separation</span>
+              )}
+              {separating &&
+                !!m.chunk &&
+                !!m.total_chunks &&
+                !!m.inference_seconds &&
+                !!recording?.duration && (
+                  <span>
+                    ~
+                    {(
+                      (recording.duration * m.chunk) /
+                      m.total_chunks /
+                      m.inference_seconds
+                    ).toFixed(1)}
+                    × realtime
+                  </span>
+                )}
+            </>
+          )}
+        </div>
+      )}
       {current.recording_id !== null && (
         <ol className="pipeline-stepper" aria-label="Pipeline stages">
           {PIPELINE_STEPS.map((step, index) => {
@@ -271,11 +305,7 @@ function JobCard({
                     : "Connecting…"}
               </span>
               {socketState === "offline" && (
-                <button
-                  type="button"
-                  className="inline-link"
-                  onClick={onRefresh}
-                >
+                <button type="button" className="inline-link" onClick={onRefresh}>
                   Refresh
                 </button>
               )}
@@ -321,4 +351,53 @@ function JobCard({
       </div>
     </article>
   );
+}
+
+function Elapsed({ start, stop }: { start: string; stop?: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (stop) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [stop]);
+  const utc = (stamp: string) => Date.parse(/[Z+-]\d\d:\d\d$|Z$/.test(stamp) ? stamp : stamp + "Z");
+  return <span>Elapsed {formatDuration(((stop ? utc(stop) : now) - utc(start)) / 1000)}</span>;
+}
+
+function Resources() {
+  const [stats, setStats] = useState<{
+    cpu: number;
+    ram: number;
+    free_gib: number;
+    gpu?: string[][];
+  }>();
+  useEffect(() => {
+    let live = true;
+    async function refresh() {
+      try {
+        const data = await requestJson<NonNullable<typeof stats>>("/api/settings/resources");
+        if (live) setStats(data);
+      } catch {
+        if (live) setStats(undefined);
+      }
+    }
+    void refresh();
+    const id = setInterval(refresh, 4000);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, []);
+  return stats ? (
+    <div className="metrics mono">
+      <span>CPU {stats.cpu}%</span>
+      <span>RAM {stats.ram}%</span>
+      <span>{stats.free_gib} GiB free</span>
+      {stats.gpu?.map(([name, load, used, total], i) => (
+        <span key={i}>
+          {name} · {load}% · {used}/{total} MiB
+        </span>
+      ))}
+    </div>
+  ) : null;
 }

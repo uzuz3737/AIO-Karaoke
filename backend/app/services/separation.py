@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import multiprocessing
 import os
 import re
 import sys
@@ -13,18 +14,27 @@ from pathlib import Path
 from typing import Any
 
 from .errors import CancellationRequested, SeparationError
+from .uvr import UVR
 from .storage import STORAGE_DIR, atomic_write_json
 
 DEFAULT_MODEL = "melband-roformer-kim-vocals"
 SETTINGS_PATH = STORAGE_DIR / "settings.json"
 ProgressCallback = Callable[[dict[str, Any]], None]
 _session: Any = None
-_TOTAL_TIME_RE = re.compile(r"Estimated total processing time.*?:\s*([0-9]+(?:\.[0-9]+)?)\s*seconds", re.IGNORECASE)
-_REMAINING_TIME_RE = re.compile(r"Estimated time remaining:\s*([0-9]+(?:\.[0-9]+)?)\s*seconds", re.IGNORECASE)
+_TOTAL_TIME_RE = re.compile(
+    r"Estimated total processing time.*?:\s*([0-9]+(?:\.[0-9]+)?)\s*seconds", re.IGNORECASE
+)
+_REMAINING_TIME_RE = re.compile(
+    r"Estimated time remaining:\s*([0-9]+(?:\.[0-9]+)?)\s*seconds", re.IGNORECASE
+)
 
 
 def _valid_model(value: object) -> str | None:
-    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,100}", value) else None
+    return (
+        value
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,100}", value)
+        else None
+    )
 
 
 def _valid_device(value: object) -> str | None:
@@ -38,17 +48,37 @@ def load_settings() -> dict[str, str]:
         data = {}
     if not isinstance(data, dict):
         data = {}
-    model = _valid_model(data.get("model_name")) or _valid_model(os.getenv("MELBAND_MODEL")) or DEFAULT_MODEL
-    device = _valid_device(data.get("device")) or _valid_device(os.getenv("MELBAND_DEVICE")) or "auto"
-    return {"model_name": model, "device": device}
+    try:
+        return validate_settings(
+            data.get("model_name") or os.getenv("MELBAND_MODEL") or DEFAULT_MODEL,
+            data.get("device") or os.getenv("MELBAND_DEVICE") or "auto",
+            data.get("engine", "native"),
+            data.get("method", "mdx"),
+        )
+    except ValueError:
+        return validate_settings(DEFAULT_MODEL, "auto")
 
 
-def save_settings(model_name: str, device: str) -> dict[str, str]:
-    model = _valid_model(model_name)
-    selected_device = _valid_device(device)
-    if model is None or selected_device is None:
+def validate_settings(model_name, device, engine="native", method="mdx"):
+    if engine not in ("native", "uvr6") or method not in ("mdx", "vr"):
+        raise ValueError("Unknown separation engine or method")
+    if engine == "uvr6":
+        if (
+            not isinstance(model_name, str)
+            or not model_name.strip()
+            or len(model_name) > 100
+            or not model_name.isprintable()
+            or model_name.startswith("-")
+            or device not in ("cpu", "auto")
+        ):
+            raise ValueError("Use a UVR model name and auto or cpu")
+    elif not _valid_device(device) or not _valid_model(model_name):
         raise ValueError("Invalid model name or device")
-    settings = {"model_name": model, "device": selected_device}
+    return dict(engine=engine, method=method, model_name=model_name, device=device)
+
+
+def save_settings(model_name: str, device: str, engine="native", method="mdx") -> dict[str, str]:
+    settings = validate_settings(model_name, device, engine, method)
     atomic_write_json(SETTINGS_PATH, settings)
     return settings
 
@@ -243,9 +273,7 @@ def _close_in_process() -> None:
         _session = None
 
 
-async def _poll_progress_file(
-    progress_path: Path, callback: ProgressCallback
-) -> None:
+async def _poll_progress_file(progress_path: Path, callback: ProgressCallback) -> None:
     last_payload: dict[str, Any] | None = None
     while True:
         try:
@@ -263,14 +291,32 @@ class SeparationService:
     def __init__(self) -> None:
         self._executor: ProcessPoolExecutor | None = None
         self._abort_requested = False
-        # shortcut: saved model/device changes apply on the next backend start, not to a live session
-        settings = load_settings()
+        self._uvr = UVR()
+        self._idle = None
+        self._configure(load_settings())
+
+    def _configure(self, settings):
+        self._settings = settings
+        self.engine = settings["engine"]
         self.model_name = settings["model_name"]
         self.device = settings["device"]
         self.models_dir = os.getenv("MELBAND_MODELS_DIR") or None
 
+    def _stop_timer(self):
+        if self._idle:
+            self._idle.cancel()
+            self._idle = None
+
+    def _expire(self):
+        self._idle = None
+        executor, self._executor = self._executor, None
+        if executor:
+            executor.shutdown(wait=False, cancel_futures=True)
+
     @property
     def model_version(self) -> str:
+        if self.engine == "uvr6":
+            return "UVR 6 / " + self._settings["method"]
         try:
             return version("melband-roformer-infer")
         except PackageNotFoundError:
@@ -283,8 +329,26 @@ class SeparationService:
         on_progress: ProgressCallback | None = None,
     ) -> list[dict[str, str]]:
         self._abort_requested = False
+        self._stop_timer()
+        settings = load_settings()
+        if settings != self._settings:
+            await self.close()
+            self._configure(settings)
+        if self._abort_requested:
+            raise CancellationRequested("Cancelled by user")
+        if self.engine == "uvr6":
+            return await self._uvr.separate(
+                input_folder / "mixture.wav",
+                store_dir,
+                self.model_name,
+                self.device,
+                settings["method"],
+                on_progress,
+            )
         if self._executor is None:
-            self._executor = ProcessPoolExecutor(max_workers=1)
+            self._executor = ProcessPoolExecutor(
+                max_workers=1, mp_context=multiprocessing.get_context("spawn")
+            )
         progress_path = store_dir / ".separation-progress.json"
         poller: asyncio.Task[None] | None = None
         if on_progress is not None:
@@ -327,11 +391,15 @@ class SeparationService:
                 poller.cancel()
                 with suppress(asyncio.CancelledError):
                     await poller
+            if self._executor is not None:
+                self._idle = asyncio.get_running_loop().call_later(300, self._expire)
             with suppress(OSError):
                 progress_path.unlink(missing_ok=True)
 
     async def cancel_active(self) -> None:
         self._abort_requested = True
+        self._stop_timer()
+        await self._uvr.cancel()
         executor, self._executor = self._executor, None
         if executor is not None:
             await asyncio.to_thread(_terminate_executor, executor)
@@ -342,6 +410,8 @@ class SeparationService:
             await asyncio.to_thread(_terminate_executor, executor)
 
     async def close(self) -> None:
+        self._stop_timer()
+        await self._uvr.cancel()
         executor = self._executor
         if executor is None:
             return

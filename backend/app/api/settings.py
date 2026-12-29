@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 
 from ..schemas import SettingsUpdate
 from ..services.separation import load_settings, save_settings
-from ..services.storage import ROOT_DIR
+from ..services.storage import ROOT_DIR, STORAGE_DIR
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -22,7 +22,9 @@ def package_version(package: str) -> str:
 
 def node_version(package: str) -> str:
     try:
-        data = json.loads((ROOT_DIR / "node_modules" / package / "package.json").read_text(encoding="utf-8"))
+        data = json.loads(
+            (ROOT_DIR / "node_modules" / package / "package.json").read_text(encoding="utf-8")
+        )
     except (OSError, json.JSONDecodeError):
         return "not-installed"
     if not isinstance(data, dict):
@@ -72,6 +74,34 @@ def get_settings() -> dict[str, object]:
 @router.put("")
 def update_settings(payload: SettingsUpdate) -> dict[str, str]:
     try:
-        return save_settings(payload.model_name, payload.device)
+        return save_settings(**payload.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/resources")
+def resources() -> dict:
+    import psutil
+
+    ram = psutil.virtual_memory()
+    data = {
+        "cpu": psutil.cpu_percent(),
+        "ram": ram.percent,
+        "free_gib": round(shutil.disk_usage(STORAGE_DIR).free / 2**30, 1),
+    }
+    if tool := shutil.which("nvidia-smi"):
+        try:
+            result = subprocess.check_output(
+                [
+                    tool,
+                    "--query-gpu=name,utilization.gpu,memory.used,memory.total",
+                    "--format=csv,noheader,nounits",
+                ],
+                text=True,
+                timeout=2,
+                stderr=subprocess.DEVNULL,
+            )
+            data["gpu"] = [line.split(", ") for line in result.splitlines()]
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return data

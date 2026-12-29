@@ -25,3 +25,10 @@ storage/temporary/*
 !storage/temporary/.gitkeep
 models/*
 !models/.gitkeep
+out/
+storage/*.db*
+storage/backups/
+runtime/
+engines/
+storage/playback.json
+storage/.*.tmp

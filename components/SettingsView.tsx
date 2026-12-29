@@ -48,6 +48,8 @@ export default function SettingsView({
   onAllRecordingsCleared,
 }: SettingsViewProps) {
   const [data, setData] = useState<SettingsData | null>(null);
+  const [engine, setEngine] = useState("native");
+  const [method, setMethod] = useState("mdx");
   const [modelName, setModelName] = useState("");
   const [device, setDevice] = useState("auto");
   const [loading, setLoading] = useState(true);
@@ -62,6 +64,8 @@ export default function SettingsView({
     try {
       const settings = await api.getSettings();
       setData(settings);
+      setEngine(settings.engine);
+      setMethod(settings.method);
       setModelName(settings.model_name);
       setDevice(settings.device);
       setError("");
@@ -77,7 +81,11 @@ export default function SettingsView({
   }, [load]);
 
   const isDirty = Boolean(
-    data && (modelName !== data.model_name || device !== data.device)
+    data &&
+    (engine !== data.engine ||
+      method !== data.method ||
+      modelName !== data.model_name ||
+      device !== data.device),
   );
 
   async function handleSave(event: FormEvent) {
@@ -86,8 +94,8 @@ export default function SettingsView({
     setError("");
     setMessage("");
     try {
-      await api.updateSettings(modelName.trim(), device.trim());
-      setMessage("Settings saved. Restart the backend server to apply them.");
+      await api.updateSettings(modelName.trim(), device.trim(), engine, method);
+      setMessage("Settings saved. New separations will use these preferences.");
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save settings");
@@ -104,12 +112,10 @@ export default function SettingsView({
       const result = await api.clearFinishedJobs();
       await onRefreshDashboard();
       setMessage(
-        `Cleared ${result.cleared} finished ${result.cleared === 1 ? "job" : "jobs"}. Recordings and model weights were kept.`
+        `Cleared ${result.cleared} finished ${result.cleared === 1 ? "job" : "jobs"}. Recordings and model weights were kept.`,
       );
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not clear finished jobs"
-      );
+      setError(cause instanceof Error ? cause.message : "Could not clear finished jobs");
     } finally {
       setClearing(false);
     }
@@ -124,12 +130,10 @@ export default function SettingsView({
       onAllRecordingsCleared();
       await onRefreshDashboard();
       setMessage(
-        `Deleted ${result.cleared} ${result.cleared === 1 ? "recording" : "recordings"} and their stored audio stems. Model weights were kept.`
+        `Deleted ${result.cleared} ${result.cleared === 1 ? "recording" : "recordings"} and their stored audio stems. Model weights were kept.`,
       );
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not delete recordings"
-      );
+      setError(cause instanceof Error ? cause.message : "Could not delete recordings");
     } finally {
       setClearingRecordings(false);
     }
@@ -155,11 +159,7 @@ export default function SettingsView({
           </div>
           <h3>Settings unavailable</h3>
           <p>{error || "Could not connect to the backend settings endpoint."}</p>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void load()}
-          >
+          <button type="button" className="btn btn-secondary" onClick={() => void load()}>
             <RefreshIcon size={14} />
             <span>Retry</span>
           </button>
@@ -189,13 +189,52 @@ export default function SettingsView({
             <div>
               <h2>Separation engine</h2>
               <p className="panel-subtitle">
-                Saved preferences take effect after restarting the backend.
+                Applies to the next separation. Existing stems are reused.
               </p>
             </div>
             <CpuIcon size={20} className="muted-icon" />
           </div>
 
           <form className="settings-form" onSubmit={handleSave}>
+            <div className="field-group">
+              <label htmlFor="engine">Engine</label>
+              <select
+                className="text-input"
+                id="engine"
+                value={engine}
+                onChange={(e) => {
+                  setEngine(e.target.value);
+                  setDevice("auto");
+                  setModelName(
+                    e.target.value === data.engine
+                      ? data.model_name
+                      : e.target.value === "native"
+                        ? "melband-roformer-kim-vocals"
+                        : "MB-Roformer-Inst-v1-E",
+                  );
+                }}
+              >
+                <option value="native">MelBand RoFormer</option>
+                <option value="uvr6">UVR 6 CLI</option>
+              </select>
+              {engine === "uvr6" && (
+                <>
+                  <label htmlFor="method">Two-stem method</label>
+                  <select
+                    id="method"
+                    className="text-input"
+                    value={method}
+                    onChange={(e) => setMethod(e.target.value)}
+                  >
+                    <option value="mdx">MDX</option>
+                    <option value="vr">VR</option>
+                  </select>
+                  <p className="panel-subtitle">
+                    Install UVR separately. Use the exact name from UVR_CLI list-models.
+                  </p>
+                </>
+              )}
+            </div>
             <div className="field-group">
               <label htmlFor="setting-model">Model name</label>
               <input
@@ -209,43 +248,33 @@ export default function SettingsView({
 
             <div className="field-group">
               <label htmlFor="setting-device">Compute device</label>
-              <div
-                className="device-presets"
-                role="group"
-                aria-label="Quick device presets"
-              >
-                {DEVICE_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={
-                      device === preset.id
-                        ? "device-preset active"
-                        : "device-preset"
-                    }
-                    onClick={() => setDevice(preset.id)}
-                  >
-                    <strong>{preset.label}</strong>
-                    <span>{preset.hint}</span>
-                  </button>
-                ))}
+              <div className="device-presets" role="group" aria-label="Quick device presets">
+                {DEVICE_PRESETS.filter((p) => engine === "native" || p.id !== "cuda:0").map(
+                  (preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={device === preset.id ? "device-preset active" : "device-preset"}
+                      onClick={() => setDevice(preset.id)}
+                    >
+                      <strong>{preset.label}</strong>
+                      <span>{preset.hint}</span>
+                    </button>
+                  ),
+                )}
               </div>
               <input
                 id="setting-device"
                 className="text-input mono"
                 value={device}
                 onChange={(event) => setDevice(event.target.value)}
-                placeholder="auto, cpu, or cuda:0"
+                placeholder={engine === "native" ? "auto, cpu, or cuda:0" : "auto or cpu"}
                 required
               />
             </div>
 
             <div className="form-footer">
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={saving || !isDirty}
-              >
+              <button type="submit" className="btn btn-primary" disabled={saving || !isDirty}>
                 {saving ? "Saving…" : "Save preferences"}
               </button>
               {isDirty && (
@@ -253,6 +282,8 @@ export default function SettingsView({
                   type="button"
                   className="btn btn-text"
                   onClick={() => {
+                    setEngine(data.engine);
+                    setMethod(data.method);
                     setModelName(data.model_name);
                     setDevice(data.device);
                   }}
@@ -279,15 +310,13 @@ export default function SettingsView({
               <div>
                 <strong>Clear finished jobs</strong>
                 <p>
-                  Removes completed, failed, and cancelled queue entries. All
-                  downloaded recordings, stems, and model weights remain intact.
+                  Removes completed, failed, and cancelled queue entries. All downloaded recordings,
+                  stems, and model weights remain intact.
                 </p>
               </div>
               <ConfirmButton
                 label={
-                  finishedJobCount > 0
-                    ? `Clear ${finishedJobCount} finished`
-                    : "No finished jobs"
+                  finishedJobCount > 0 ? `Clear ${finishedJobCount} finished` : "No finished jobs"
                 }
                 confirmLabel="Confirm clear?"
                 busyLabel="Clearing…"
@@ -302,19 +331,13 @@ export default function SettingsView({
               <div>
                 <strong>Delete all recordings</strong>
                 <p>
-                  Permanently removes all library recordings, downloaded sources,
-                  normalized audio, and separated stems. Model weights are kept.
-                  {activeJobCount > 0
-                    ? " Wait for active processing jobs to finish first."
-                    : ""}
+                  Permanently removes all library recordings, downloaded sources, normalized audio,
+                  and separated stems. Model weights are kept.
+                  {activeJobCount > 0 ? " Wait for active processing jobs to finish first." : ""}
                 </p>
               </div>
               <ConfirmButton
-                label={
-                  recordingCount > 0
-                    ? `Delete all (${recordingCount})`
-                    : "Library is empty"
-                }
+                label={recordingCount > 0 ? `Delete all (${recordingCount})` : "Library is empty"}
                 confirmLabel="Delete everything?"
                 busyLabel="Deleting…"
                 busy={clearingRecordings}
@@ -335,11 +358,7 @@ export default function SettingsView({
               Installed runtimes and libraries detected on this machine.
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => void load()}
-          >
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load()}>
             <RefreshIcon size={14} />
             <span>Re-check</span>
           </button>
@@ -355,11 +374,7 @@ export default function SettingsView({
                 return (
                   <div key={key} className="diagnostics-row" title={raw}>
                     <dt>
-                      <span
-                        className={
-                          missing ? "diag-dot missing" : "diag-dot ok"
-                        }
-                      />
+                      <span className={missing ? "diag-dot missing" : "diag-dot ok"} />
                       <span>{label}</span>
                     </dt>
                     <dd className={missing ? "mono missing" : "mono"}>
@@ -380,11 +395,7 @@ export default function SettingsView({
                 return (
                   <div key={key} className="diagnostics-row" title={raw}>
                     <dt>
-                      <span
-                        className={
-                          missing ? "diag-dot missing" : "diag-dot ok"
-                        }
-                      />
+                      <span className={missing ? "diag-dot missing" : "diag-dot ok"} />
                       <span>{label}</span>
                     </dt>
                     <dd className={missing ? "mono missing" : "mono"}>

@@ -3,10 +3,12 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from ..database import SessionLocal
-from ..models import ProcessingJob, Recording, Song
+from ..database.portable import portable
+from ..models import Recording, Song
 from ..services.acquisition import AcquisitionService
 from ..services.audio import CHANNELS, SAMPLE_RATE, AudioInfo, AudioService
 from ..services.errors import AudioError, CancellationRequested, PipelineError, SeparationError
@@ -22,6 +24,8 @@ class RecordingPipeline:
         self.acquisition = AcquisitionService()
         self.audio = AudioService()
         self.separation = SeparationService()
+        self._inference = asyncio.Lock()
+        self._owner: int | None = None
 
     async def run(
         self,
@@ -80,17 +84,16 @@ class RecordingPipeline:
             update(job_id, status="completed", current_stage="completed", progress=100)
             return
         if recording.vocals_path and recording.instrumental_path:
-            if await self._valid_stems(Path(recording.vocals_path), Path(recording.instrumental_path)):
+            if await self._valid_stems(
+                Path(recording.vocals_path), Path(recording.instrumental_path)
+            ):
                 recording, song = self._recording(recording_id)
                 await self._save_metadata(recording, song, root)
                 update(job_id, status="completed", current_stage="completed", progress=100)
                 return
 
-        normalized = (
-            Path(recording.normalized_path)
-            if recording.normalized_path
-            else root / "normalized" / f"{recording_id}.wav"
-        )
+        # Never write to an arbitrary legacy path after moving a library.
+        normalized = root / "normalized" / f"{recording_id}.wav"
         normalized_info = await self._valid_normalized(normalized)
         source = Path(recording.local_audio_path) if recording.local_audio_path else None
         if source is not None and not source.is_file():
@@ -160,19 +163,27 @@ class RecordingPipeline:
             )
         self._check_cancel(should_cancel)
 
-        if not await self._valid_stems(final_vocals, final_instrumental):
-            update(job_id, status="running", current_stage="separating_vocals", progress=50)
-            await self._separate(
-                job_id,
-                recording_id,
-                normalized,
-                final_vocals,
-                final_instrumental,
-                update,
-                should_cancel,
-            )
-        else:
-            update(job_id, status="running", current_stage="saving_results", progress=90)
+        # Preparation can overlap with inference on another song. Only the
+        # owner may abort the single shared model or UVR process.
+        if self._inference.locked():
+            update(job_id, status="running", current_stage="waiting_for_model", progress=45)
+        async with self._inference_slot(should_cancel):
+            self._check_cancel(should_cancel)
+            self._owner = job_id
+            try:
+                update(job_id, status="running", current_stage="separating_vocals", progress=50)
+                await self._separate(
+                    job_id,
+                    recording_id,
+                    normalized,
+                    normalized_info.duration,
+                    final_vocals,
+                    final_instrumental,
+                    update,
+                    should_cancel,
+                )
+            finally:
+                self._owner = None
 
         self._check_cancel(should_cancel)
         update(job_id, status="running", current_stage="saving_results", progress=90)
@@ -191,11 +202,27 @@ class RecordingPipeline:
             raise SeparationError("Separated output verification failed")
         update(job_id, status="completed", current_stage="completed", progress=100)
 
+    @asynccontextmanager
+    async def _inference_slot(self, should_cancel):
+        # Free a cancelled preparation slot even during a long inference.
+        while True:
+            self._check_cancel(should_cancel)
+            try:
+                await asyncio.wait_for(self._inference.acquire(), timeout=0.5)
+                break
+            except asyncio.TimeoutError:
+                continue
+        try:
+            yield
+        finally:
+            self._inference.release()
+
     async def _separate(
         self,
         job_id: int,
         recording_id: int,
         normalized: Path,
+        duration: float,
         final_vocals: Path,
         final_instrumental: Path,
         update: UpdateCallback,
@@ -210,40 +237,43 @@ class RecordingPipeline:
             output_dir = temp_root / "output"
             input_dir.mkdir()
             output_dir.mkdir()
-            shutil.copyfile(normalized, input_dir / "mixture.wav")
+            target = input_dir / "mixture.wav"
+            try:
+                os.link(normalized, target)
+            except OSError:
+                await asyncio.to_thread(shutil.copyfile, normalized, target)
+            self._check_cancel(should_cancel)
+            started = asyncio.get_running_loop().time()
+
             def format_separation_stage(info: dict) -> tuple[str, int]:
                 phase = info.get("phase")
                 percent = info.get("percent")
-                chunk = info.get("chunk")
-                total = info.get("total_chunks")
-                eta = info.get("eta_seconds")
-                progress = 50 + round((percent / 100) * 40) if isinstance(percent, (int, float)) else 50
+                progress = (
+                    50 + round((percent / 100) * 40) if isinstance(percent, (int, float)) else 50
+                )
                 progress = max(50, min(89, progress))
                 if phase == "loading_model":
                     return "loading_model", 50
                 if phase == "writing_stems":
                     return "separating_vocals (writing stems)", 89
-                parts: list[str] = []
-                if isinstance(chunk, int) and isinstance(total, int) and total > 0:
-                    parts.append(f"chunk {chunk}/{total}")
-                elif isinstance(chunk, int) and chunk > 0:
-                    parts.append(f"chunk {chunk}")
-                if isinstance(eta, (int, float)) and eta > 0:
-                    rounded = max(1, round(eta))
-                    if rounded >= 60:
-                        mins, secs = divmod(rounded, 60)
-                        parts.append(f"~{mins}m {secs}s left")
-                    else:
-                        parts.append(f"~{rounded}s left")
-                elif isinstance(chunk, int) and chunk == 0 and total:
-                    parts.append("warming up")
-                detail = ", ".join(parts)
-                stage = f"separating_vocals ({detail})" if detail else "separating_vocals"
-                return stage[:64], progress
+                return "separating_vocals", progress
 
             def separation_progress(info: dict) -> None:
                 stage, progress = format_separation_stage(info)
-                update(job_id, status="running", current_stage=stage, progress=progress)
+                metrics = dict(
+                    info,
+                    engine=getattr(self.separation, "engine", "native"),
+                    device=getattr(self.separation, "device", "auto"),
+                    model=self.separation.model_name,
+                    inference_seconds=round(asyncio.get_running_loop().time() - started, 2),
+                )
+                update(
+                    job_id,
+                    status="running",
+                    current_stage=stage,
+                    progress=progress,
+                    metrics=metrics,
+                )
 
             manifest = await self.separation.separate(
                 input_dir, output_dir, on_progress=separation_progress
@@ -252,6 +282,8 @@ class RecordingPipeline:
             stems = self._manifest_stems(manifest)
             for stem in stems.values():
                 info = await self.audio.probe(stem)
+                if abs(info.duration - duration) > 0.25:
+                    raise SeparationError("Separated audio length differs from the input")
                 if info.sample_rate != SAMPLE_RATE or info.channels != CHANNELS:
                     raise SeparationError(
                         f"Separated stem has unexpected format: {info.sample_rate} Hz, "
@@ -261,10 +293,6 @@ class RecordingPipeline:
                 ("vocals", final_vocals),
                 ("instrumental", final_instrumental),
             ):
-                if final_path.exists():
-                    if await self._valid_stem(final_path):
-                        continue
-                    final_path.unlink()
                 os.replace(stems[stem_name], final_path)
             self._update_recording(
                 recording_id,
@@ -307,9 +335,7 @@ class RecordingPipeline:
     async def _valid_stems(self, vocals: Path, instrumental: Path) -> bool:
         return await self._valid_stem(vocals) and await self._valid_stem(instrumental)
 
-    async def _save_metadata(
-        self, recording: Recording, song: Song, root: Path
-    ) -> None:
+    async def _save_metadata(self, recording: Recording, song: Song, root: Path) -> None:
         atomic_write_json(
             root / "metadata.json",
             {
@@ -320,9 +346,9 @@ class RecordingPipeline:
                 "duration": recording.duration,
                 "sample_rate": recording.sample_rate,
                 "channels": recording.channels,
-                "normalized": recording.normalized_path,
-                "vocals": recording.vocals_path,
-                "instrumental": recording.instrumental_path,
+                "normalized": portable(recording.normalized_path),
+                "vocals": portable(recording.vocals_path),
+                "instrumental": portable(recording.instrumental_path),
                 "model_name": recording.model_name,
                 "model_version": recording.model_version,
             },
@@ -354,7 +380,9 @@ class RecordingPipeline:
         if should_cancel():
             raise CancellationRequested("Cancelled by user")
 
-    async def abort(self) -> None:
+    async def abort(self, job_id: int) -> None:
+        if self._owner != job_id:
+            return
         cancel_active = getattr(self.separation, "cancel_active", None)
         if cancel_active is not None:
             await cancel_active()

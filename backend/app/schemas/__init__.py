@@ -12,6 +12,8 @@ class JobRead(BaseModel):
     recording_id: int | None
     current_stage: str
     progress: int
+    metrics: dict | None = None
+    started_at: datetime | None = None
     status: str
     error_message: str | None
     cancel_requested: bool
@@ -45,6 +47,8 @@ class ProcessRequest(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
+    engine: str = "native"
+    method: str = "mdx"
     model_name: str = Field(min_length=3, max_length=101)
     device: str = Field(min_length=1, max_length=20)
 

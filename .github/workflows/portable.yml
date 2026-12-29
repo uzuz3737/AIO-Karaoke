@@ -1,0 +1,39 @@
+name: Portable studio
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - if: runner.os == 'macOS'
+        run: command -v ffmpeg || brew install ffmpeg
+      - run: python karaoke.py install
+      - run: python karaoke.py doctor
+      - run: npm run typecheck
+      - if: runner.os == 'Windows'
+        working-directory: backend
+        run: ..\.venv\Scripts\python.exe -m pytest -q
+      - if: runner.os != 'Windows'
+        working-directory: backend
+        run: ../.venv/bin/python -m pytest -q

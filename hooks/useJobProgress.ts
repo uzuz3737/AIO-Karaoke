@@ -1,25 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { isJobActive } from "../lib/format";
 import type { ProcessingJob } from "../types";
 
 export type SocketState = "idle" | "connecting" | "live" | "offline";
 
-export function useJobProgress(
-  job: ProcessingJob,
-  onCompleted?: (job: ProcessingJob) => void
-) {
+export function useJobProgress(job: ProcessingJob, onCompleted?: (job: ProcessingJob) => void) {
   const [current, setCurrent] = useState<ProcessingJob>(job);
   const [socketState, setSocketState] = useState<SocketState>(
-    isJobActive(job) ? "connecting" : "idle"
+    isJobActive(job) ? "connecting" : "idle",
   );
 
   useEffect(() => {
     setCurrent(job);
   }, [job]);
 
+  const callback = useRef(onCompleted);
+  useEffect(() => {
+    callback.current = onCompleted;
+  }, [onCompleted]);
   const active = isJobActive(current);
 
   useEffect(() => {
@@ -41,8 +42,8 @@ export function useJobProgress(
       try {
         const next = JSON.parse(event.data) as ProcessingJob;
         setCurrent(next);
-        if (next.status === "completed" && onCompleted) {
-          onCompleted(next);
+        if (next.status === "completed") {
+          callback.current?.(next);
         }
       } catch {
         // Ignore malformed payloads
@@ -61,7 +62,7 @@ export function useJobProgress(
       disposed = true;
       socket.close();
     };
-  }, [job.id, active, onCompleted]);
+  }, [job.id, active]);
 
   return { job: current, socketState };
 }

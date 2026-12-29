@@ -4,6 +4,7 @@ from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, Stri
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database import Base
+from ..database.portable import MediaPath
 
 
 def utcnow() -> datetime:
@@ -28,13 +29,13 @@ class Recording(Base):
     source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration: Mapped[float | None] = mapped_column(Float, nullable=True)
     recording_type: Mapped[str] = mapped_column(String(32), default="original")
-    local_audio_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    local_audio_path: Mapped[str | None] = mapped_column(MediaPath, nullable=True)
     video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     thumbnail_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     download_allowed: Mapped[bool] = mapped_column(Boolean, default=False)
-    normalized_path: Mapped[str | None] = mapped_column(Text, nullable=True)
-    vocals_path: Mapped[str | None] = mapped_column(Text, nullable=True)
-    instrumental_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    normalized_path: Mapped[str | None] = mapped_column(MediaPath, nullable=True)
+    vocals_path: Mapped[str | None] = mapped_column(MediaPath, nullable=True)
+    instrumental_path: Mapped[str | None] = mapped_column(MediaPath, nullable=True)
     sample_rate: Mapped[int | None] = mapped_column(Integer, nullable=True)
     channels: Mapped[int | None] = mapped_column(Integer, nullable=True)
     model_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -74,6 +75,8 @@ class ProcessingJob(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     recording_id: Mapped[int | None] = mapped_column(ForeignKey("recordings.id"), nullable=True)
     current_stage: Mapped[str] = mapped_column(String(64), default="queued")
+    metrics: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     progress: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(32), default="pending")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)

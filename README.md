@@ -1,136 +1,52 @@
-# AIO Karaoke — local-first karaoke workspace
+# AIO Karaoke
 
-Next.js/TypeScript frontend, FastAPI backend, SQLAlchemy/SQLite, local storage, and a persistent single-process background queue.
-
-## Capabilities
-
-- **Discover**: Metadata-only YouTube search by title/artist or pasted video URL using `yt-dlp`, duplicate recording reuse, explicit download permission confirmation before video/audio acquisition, and quick workspace stats.
-- **Studio Library**: Filterable recording list paired with a single dedicated Studio Stage player supporting seamless **Full V+I**, **Instrumental** (karaoke), and **Vocals** (guide) stem switching, custom seek/volume controls, keyboard shortcuts (`Space` play/pause, `M` toggle Instrumental/Full), and blurred artwork audio-only fallback.
-- **Processing Queue**: Real-time WebSocket progress for active jobs, 5-stage pipeline stepper (`Validate → Acquire → Normalize → Separate → Save`), `All` / `Active` / `Finished` filters, cancellation, retry, restart recovery, and inline-confirmed clearing of finished jobs.
-- **Settings**: Model and compute device presets (`auto`, `cpu`, `cuda:0`), confirmed finished-job cleanup, and grouped runtime/library diagnostics.
-- **Pipeline**: `yt-dlp` download progress with partial-file cleanup and source reuse, FFmpeg normalization to 44,100 Hz stereo float WAV with FFprobe verification, reusable single-process `MelBandRoformerSession` vocal separation, atomic output handling, and per-recording `metadata.json`.
-
-The original no-recording `POST /api/jobs` local test job remains available for Phase 1 compatibility. Recording jobs use the real pipeline.
-
-## Prerequisites
-
-- **Node.js 20+** and `npm`
-- **Python 3.11+**
-- **FFmpeg** and **FFprobe** on `PATH`
-- **Git** (required only when installing `backend/requirements-ml.txt`, which pulls `melband-roformer-infer` from GitHub)
-- Optional: **NVIDIA GPU + CUDA** drivers for fast vocal separation (falls back to CPU)
+A local karaoke studio for Linux, Windows and macOS. FastAPI serves the exported Next.js interface, media, WebSockets and SQLite API on one loopback port. Run one server process per library.
 
 ## Install
 
-### Windows (PowerShell)
+Start with Python 3.11 or 3.12 including venv, Node.js 22+ with npm, FFmpeg and FFprobe. The launcher also looks for FFmpeg tools in `runtime/bin`. On Ubuntu, install the venv package matching your Python version. The source installation builds the interface once and needs internet access. Daily playback works without a Node.js server.
+
+From the project directory on Linux or macOS, run
+
+```bash
+python3 karaoke.py install
+python3 karaoke.py doctor
+python3 karaoke.py start
+```
+
+On Windows, use PowerShell
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r backend/requirements.txt
-npm install
-python scripts/check_environment.py
+py -3.12 karaoke.py install
+py -3.12 karaoke.py doctor
+py -3.12 karaoke.py start
 ```
 
-### macOS / Linux (or Git Bash on Windows)
+Use the optional flag `start --open` to launch your local browser automatically. Otherwise open [the studio](http://127.0.0.1:8000). Use Ctrl+C to stop or change the port with `start --port 8100`. The base install supports library management and playback of prepared tracks. For new separations choose one of the engines below.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r backend/requirements.txt
-npm install
-python scripts/check_environment.py
-```
+### Separation engines
 
-*(On Git Bash for Windows, activate with `. .venv/Scripts/activate`.)*
+- **Native MelBand** is the default. Run `python3 karaoke.py install --ml` with Git installed. On Windows substitute `py -3.12` for `python3`. The first inference may download weights. Choose `auto`, `cpu` or `cuda:0` in Settings. Use `MELBAND_MODELS_DIR` to reuse a compatible model cache.
+- **UVR 6** is optional. Install it and a two-stem MDX or VR model separately. Put `UVR_CLI` on PATH or in `engines/uvr6`, set `UVR_CLI` to the executable path, or set `UVR_PYTHON` to the interpreter in a UVR source installation. Use the exact name from `UVR_CLI list-models` in Settings. Select `auto` or `cpu`. `UVR_MODELS_DIR` can point at existing models. See [UVR's CLI guide](https://github.com/Anjok07/ultimatevocalremovergui/blob/master/docs/COMMAND_LINE.md). The adapter expects one vocals and one instrumental WAV at 44.1 kHz stereo. Test the CLI on your machine before a live session.
 
-### Optional real separation dependency
+Settings changes apply to the next separation. Existing valid stems are reused. The native worker keeps its model until settings change, the worker is cancelled, or it has been idle for five minutes. UVR launches a process per song. Two jobs can prepare media concurrently with one shared inference slot. Set `KARAOKE_PIPELINE_SLOTS=1` before launching for sequential processing.
 
-The base install does **not** install PyTorch or download model weights. For real vocal separation, install:
+## Run a session
 
-```bash
-python -m pip install -r backend/requirements-ml.txt
-```
+1. Select a ready Library recording to start playback. Choose **+ Queue** to append or **Play next** to put a song first. **Up next** lets you start the queue, drag songs or use arrows, assign singers, shuffle, repeat, and set a countdown.
+2. Save the current song and upcoming songs as a playlist. **Play playlist** replaces the lineup. **Append** adds it to the end. The host queue, history and playlists live in `storage/playback.json`. Reloading restores the selected song paused at the beginning. Use one host tab to avoid conflicting updates.
+3. Switch between Karaoke, Original and Vocals or raise Guide for a partial vocal mix. Space toggles playback, M switches mixes and F toggles fullscreen. Select **TV display** for a muted second window, move it to the TV, then double-click for fullscreen. Audio stays in the studio. Browser autoplay rules and buffering can delay transitions.
+4. **Processing** reports elapsed time, model, device setting, estimated chunks, speed and remaining inference time when available. UVR shows an indeterminate bar during separation. CPU, RAM, storage and optional NVIDIA readings describe the server.
 
-The default model is `melband-roformer-kim-vocals`. Its first use downloads and SHA-256-verifies a roughly **913 MB** checkpoint into `~/.cache/melband-roformer-infer/`. Ensure enough disk space and network access.
+## Move a library
 
-- Set `MELBAND_DEVICE=auto` (default CUDA/CPU selection), `cpu`, or `cuda:0`.
-- Set `MELBAND_MODELS_DIR` to point to an existing model cache directory.
-- No model weights or downloaded songs are committed to git.
+Stop the server and copy the whole `storage/` folder, including the database and any SQLite sidecars, along with your source checkout. Reinstall in a clean directory on the destination. Exclude `.venv`, `.next`, `out`, `node_modules` and machine-specific binaries. Copy the model cache separately if needed.
 
-## Start locally
+Managed media paths are relative in SQLite and recording metadata. The API resolves them against `STORAGE_DIR`. On startup, legacy SQLite paths matching existing recording files are converted after backing up the database and affected metadata in `storage/backups`. External files registered via `local_audio_path` keep their original paths and must remain available separately. If you override `DATABASE_URL`, move that database separately too.
 
-Use **one Uvicorn worker** for the local queue (the queue state is single-process). Optional environment variables are documented in `.env.example`.
+## Development
 
-### Production mode (recommended for daily use or deployment)
-
-Build the frontend once:
-
-```bash
-npm run build
-```
-
-Terminal 1 — backend:
-
-```bash
-uvicorn app.main:app --app-dir backend --port 8000
-```
-
-Terminal 2 — frontend:
-
-```bash
-npm run start
-```
-
-### Development mode
-
-Terminal 1 — backend:
-
-```bash
-uvicorn app.main:app --app-dir backend --reload --port 8000
-```
-
-Terminal 2 — frontend:
-
-```bash
-npm run dev
-```
-
-Open `http://localhost:3000` (API docs at `http://localhost:8000/docs`).
-
-## Deploy to another machine
-
-### Copy the project
-
-Clone via Git or zip the project, **excluding** generated/machine-specific folders:
-
-- `.venv/`
-- `node_modules/`
-- `.next/`
-- `storage/` *(include only if you want to migrate existing recordings and the SQLite database)*
-- `models/` *(optional — see model cache tip below)*
-
-Then run the [Install](#install) and [Production mode](#production-mode-recommended-for-daily-use-or-deployment) steps on the target machine.
-
-### Skip re-downloading the model checkpoint
-
-Copy `~/.cache/melband-roformer-infer/` from the source machine to the same location on the target machine, or copy it to any folder and set `MELBAND_MODELS_DIR` to that absolute path.
-
-### Host on one machine and access over LAN
-
-The default configuration assumes `localhost`. To open the app from another device on the same network (for example, host IP `192.168.1.50`):
-
-1. **Allow the host frontend origin in CORS** (`backend/app/main.py`): add `"http://192.168.1.50:3000"` to `allow_origins` alongside the existing localhost entries.
-2. **Set `NEXT_PUBLIC_API_URL` before building**: create `.env.local` in the project root:
-   ```env
-   NEXT_PUBLIC_API_URL=http://192.168.1.50:8000
-   ```
-   Because `NEXT_PUBLIC_*` variables are baked in at build time, run `npm run build` after creating or changing `.env.local`.
-3. **Bind both servers to `0.0.0.0`** and allow ports `3000` and `8000` through the host firewall:
-   ```bash
-   uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000
-   npm run start -- -H 0.0.0.0 -p 3000
-   ```
+Activate `.venv` and run `uvicorn app.main:app --app-dir backend --reload --port 8000`. In another terminal run `npm run dev` and open [the development interface](http://localhost:3000). Keep `NEXT_PUBLIC_API_URL` unset for same-origin production builds. The launcher reads backend configuration from the process environment. See `.env.example`.
 
 ## YouTube permission
 
@@ -138,6 +54,8 @@ Search only retrieves public metadata; it does not download video or audio. Proc
 
 ## API
 
+- `GET /api/playback` and `PUT /api/playback` — read or update the lineup with a revision check.
+- `GET /api/settings/resources` — server utilization.
 - `GET /api/search?q=` — metadata search or URL metadata.
 - `POST /api/recordings` — save a selected YouTube recording or an existing local audio file.
 - `GET /api/recordings`, `GET /api/recordings/{id}`.
@@ -149,10 +67,10 @@ Search only retrieves public metadata; it does not download video or audio. Proc
 - `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry`.
 - `DELETE /api/jobs/finished?confirm=true` — delete only completed, failed, and cancelled jobs.
 - `GET /api/settings` — saved model/device preferences and installed versions.
-- `PUT /api/settings` — save `{"model_name": "melband-roformer-kim-vocals", "device": "auto"}` for the next backend start.
+- `PUT /api/settings` — save `{"model_name": "melband-roformer-kim-vocals", "device": "auto"}` for the next separation.
 - `WS /api/jobs/{id}/progress`.
 
-Storage uses `storage/recordings/{recording_id}/source`, `normalized`, `vocals`, `instrumentals`, `temporary`, and `metadata.json`. Settings are stored in `storage/settings.json`; model and device changes require a backend restart.
+Storage uses `storage/recordings/{recording_id}/source`, `normalized`, `vocals`, `instrumentals`, `temporary`, and `metadata.json`. Settings are stored in `storage/settings.json`.
 
 ## Tests
 

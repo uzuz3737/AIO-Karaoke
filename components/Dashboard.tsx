@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { isJobActive, isJobFinished, isRecordingReady } from "../lib/format";
+import { isJobActive, isJobFinished } from "../lib/format";
 import type {
   AppView,
   BannerNotice,
@@ -16,9 +16,12 @@ import LibraryView from "./LibraryView";
 import QueueView from "./QueueView";
 import SearchView from "./SearchView";
 import SettingsView from "./SettingsView";
+import { entry, usePlayback } from "../hooks/usePlayback";
+import Setlist from "./Setlist";
+import KaraokePlayer from "./KaraokePlayer";
 import Sidebar from "./Sidebar";
 
-const VALID_VIEWS: AppView[] = ["discover", "library", "queue", "settings"];
+const VALID_VIEWS: AppView[] = ["discover", "library", "playback", "queue", "settings"];
 
 const VIEW_META: Record<AppView, { title: string; subtitle: string }> = {
   discover: {
@@ -29,6 +32,7 @@ const VIEW_META: Record<AppView, { title: string; subtitle: string }> = {
     title: "Studio Library",
     subtitle: "Play separated stems and switch seamlessly between mixes.",
   },
+  playback: { title: "Up next", subtitle: "Arrange songs, assign singers and save playlists." },
   queue: {
     title: "Processing Queue",
     subtitle: "Monitor downloads, normalization, and vocal separation.",
@@ -65,7 +69,6 @@ export default function Dashboard() {
   const [processing, setProcessing] = useState(false);
   const [clearingJobs, setClearingJobs] = useState(false);
 
-  const [activeRecordingId, setActiveRecordingId] = useState<number | null>(null);
   const [deletingRecordingId, setDeletingRecordingId] = useState<number | null>(null);
   const [notice, setNotice] = useState<BannerNotice | null>(null);
 
@@ -73,12 +76,7 @@ export default function Dashboard() {
   const completedNotified = useRef<Set<number>>(new Set());
 
   const showNotice = useCallback(
-    (
-      tone: BannerNotice["tone"],
-      message: string,
-      actionLabel?: string,
-      onAction?: () => void
-    ) => {
+    (tone: BannerNotice["tone"], message: string, actionLabel?: string, onAction?: () => void) => {
       noticeSeq.current += 1;
       setNotice({
         id: noticeSeq.current,
@@ -88,9 +86,10 @@ export default function Dashboard() {
         onAction,
       });
     },
-    []
+    [],
   );
 
+  const player = usePlayback(recordings, (message) => showNotice("info", message));
   const navigate = useCallback((view: AppView) => {
     setActiveView(view);
     if (typeof window !== "undefined") {
@@ -117,18 +116,13 @@ export default function Dashboard() {
         setHealth(nextHealth);
         setJobs(nextJobs);
         setRecordings(nextRecordings);
-        setActiveRecordingId((prev) => {
-          if (prev !== null) return prev;
-          const firstReady = nextRecordings.find(isRecordingReady);
-          return firstReady?.id ?? null;
-        });
       } catch (cause) {
         if (!options.silent) {
           showNotice(
             "error",
             cause instanceof Error ? cause.message : "Backend is unavailable",
             "Retry",
-            () => void load()
+            () => void load(),
           );
         }
         setHealth(null);
@@ -137,7 +131,7 @@ export default function Dashboard() {
         setRefreshing(false);
       }
     },
-    [showNotice]
+    [showNotice],
   );
 
   useEffect(() => {
@@ -145,14 +139,11 @@ export default function Dashboard() {
   }, [load]);
 
   const activeJobCount = useMemo(() => jobs.filter(isJobActive).length, [jobs]);
-  const finishedJobCount = useMemo(
-    () => jobs.filter(isJobFinished).length,
-    [jobs]
-  );
+  const finishedJobCount = useMemo(() => jobs.filter(isJobFinished).length, [jobs]);
 
   // Keep counts & library status fresh when jobs run while viewing another tab.
   useEffect(() => {
-    if (activeJobCount === 0 || activeView === "queue") return;
+    if (activeJobCount === 0) return;
     const timer = window.setInterval(() => {
       void load({ silent: true });
     }, 5000);
@@ -174,7 +165,7 @@ export default function Dashboard() {
         "error",
         cause instanceof Error ? cause.message : "Search failed",
         "Retry search",
-        () => void performSearch()
+        () => void performSearch(),
       );
     } finally {
       setSearching(false);
@@ -198,10 +189,7 @@ export default function Dashboard() {
         ...current.filter((item) => item.id !== recording.id),
       ]);
     } catch (cause) {
-      showNotice(
-        "error",
-        cause instanceof Error ? cause.message : "Could not save recording"
-      );
+      showNotice("error", cause instanceof Error ? cause.message : "Could not save recording");
     } finally {
       setSelectingId(null);
     }
@@ -217,19 +205,14 @@ export default function Dashboard() {
       const title = selected.title;
       setSelected(null);
       setAllowDownload(false);
-      showNotice(
-        "info",
-        `Started processing "${title}".`,
-        "View queue",
-        () => navigate("queue")
-      );
+      showNotice("info", `Started processing "${title}".`, "View queue", () => navigate("queue"));
       navigate("queue");
     } catch (cause) {
       showNotice(
         "error",
         cause instanceof Error ? cause.message : "Could not start processing",
         "Retry",
-        () => void handleProcessSelected()
+        () => void handleProcessSelected(),
       );
     } finally {
       setProcessing(false);
@@ -239,15 +222,10 @@ export default function Dashboard() {
   async function handleCancelJob(jobId: number) {
     try {
       const updated = await api.cancelJob(jobId);
-      setJobs((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item))
-      );
+      setJobs((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       showNotice("info", `Job #${jobId} cancelled.`);
     } catch (cause) {
-      showNotice(
-        "error",
-        cause instanceof Error ? cause.message : "Could not cancel this job"
-      );
+      showNotice("error", cause instanceof Error ? cause.message : "Could not cancel this job");
     }
   }
 
@@ -255,15 +233,10 @@ export default function Dashboard() {
     try {
       const updated = await api.retryJob(jobId);
       completedNotified.current.delete(jobId);
-      setJobs((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item))
-      );
+      setJobs((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       showNotice("info", `Job #${jobId} queued for retry.`);
     } catch (cause) {
-      showNotice(
-        "error",
-        cause instanceof Error ? cause.message : "Could not retry this job"
-      );
+      showNotice("error", cause instanceof Error ? cause.message : "Could not retry this job");
     }
   }
 
@@ -274,13 +247,10 @@ export default function Dashboard() {
       await load({ silent: true });
       showNotice(
         "success",
-        `Cleared ${result.cleared} finished ${result.cleared === 1 ? "job" : "jobs"}.`
+        `Cleared ${result.cleared} finished ${result.cleared === 1 ? "job" : "jobs"}.`,
       );
     } catch (cause) {
-      showNotice(
-        "error",
-        cause instanceof Error ? cause.message : "Could not clear finished jobs"
-      );
+      showNotice("error", cause instanceof Error ? cause.message : "Could not clear finished jobs");
     } finally {
       setClearingJobs(false);
     }
@@ -291,23 +261,12 @@ export default function Dashboard() {
     try {
       await api.deleteRecording(recording.id);
       setRecordings((current) => current.filter((item) => item.id !== recording.id));
-      setJobs((current) =>
-        current.filter((job) => job.recording_id !== recording.id)
-      );
+      setJobs((current) => current.filter((job) => job.recording_id !== recording.id));
       setSelected((current) => (current?.id === recording.id ? null : current));
-      setActiveRecordingId((current) => {
-        if (current !== recording.id) return current;
-        const nextReady = recordings.find(
-          (item) => item.id !== recording.id && isRecordingReady(item)
-        );
-        return nextReady?.id ?? null;
-      });
+      player.remove(recording.id);
       showNotice("success", `Deleted "${recording.title}".`);
     } catch (cause) {
-      showNotice(
-        "error",
-        cause instanceof Error ? cause.message : "Could not delete recording"
-      );
+      showNotice("error", cause instanceof Error ? cause.message : "Could not delete recording");
     } finally {
       setDeletingRecordingId(null);
     }
@@ -315,10 +274,10 @@ export default function Dashboard() {
 
   const handleOpenStudio = useCallback(
     (recording: Recording) => {
-      setActiveRecordingId(recording.id);
+      player.now(entry(recordings.find((r) => r.id === recording.id) ?? recording));
       navigate("library");
     },
-    [navigate]
+    [navigate, player, recordings],
   );
 
   const handlePrepareFromLibrary = useCallback(
@@ -327,7 +286,7 @@ export default function Dashboard() {
       setAllowDownload(false);
       navigate("discover");
     },
-    [navigate]
+    [navigate],
   );
 
   const handleJobCompleted = useCallback(
@@ -336,33 +295,32 @@ export default function Dashboard() {
       completedNotified.current.add(completedJob.id);
       void load({ silent: true });
       if (completedJob.recording_id !== null) {
-        const rec = recordings.find(
-          (item) => item.id === completedJob.recording_id
-        );
+        const rec = recordings.find((item) => item.id === completedJob.recording_id);
         showNotice(
           "success",
-          rec
-            ? `"${rec.title}" is ready to sing.`
-            : `Job #${completedJob.id} completed.`,
+          rec ? `"${rec.title}" is ready to sing.` : `Job #${completedJob.id} completed.`,
           rec ? "Open in Studio" : "Open Library",
           () => {
             if (rec) handleOpenStudio(rec);
             else navigate("library");
-          }
+          },
         );
       }
     },
-    [load, recordings, showNotice, handleOpenStudio, navigate]
+    [load, recordings, showNotice, handleOpenStudio, navigate],
   );
 
   const meta = VIEW_META[activeView];
 
   return (
-    <div className="app-shell">
+    <div
+      className={player.recording && activeView !== "library" ? "app-shell with-mini" : "app-shell"}
+    >
       <Sidebar
         activeView={activeView}
         onNavigate={navigate}
         health={health}
+        upcoming={player.session.queue.length}
         libraryCount={recordings.length}
         activeJobCount={activeJobCount}
       />
@@ -395,25 +353,26 @@ export default function Dashboard() {
               disabled={refreshing}
               onClick={() => void load()}
             >
-              <RefreshIcon
-                size={16}
-                className={refreshing ? "spin" : undefined}
-              />
+              <RefreshIcon size={16} className={refreshing ? "spin" : undefined} />
             </button>
           </div>
         </header>
 
         <main className="main-content">
+          {player.failure && (
+            <div role="alert" className="notice notice-error">
+              {player.failure}{" "}
+              <button className="inline-link" onClick={player.retry}>
+                Retry
+              </button>
+            </div>
+          )}
           {notice && (
             <div
               className={`notice notice-${notice.tone}`}
               role={notice.tone === "error" ? "alert" : "status"}
             >
-              {notice.tone === "success" ? (
-                <CheckIcon size={16} />
-              ) : (
-                <AlertIcon size={16} />
-              )}
+              {notice.tone === "success" ? <CheckIcon size={16} /> : <AlertIcon size={16} />}
               <span className="notice-message">{notice.message}</span>
               <div className="notice-actions">
                 {notice.actionLabel && notice.onAction && (
@@ -464,21 +423,36 @@ export default function Dashboard() {
             />
           )}
 
-          {activeView === "library" && (
-            <LibraryView
-              recordings={recordings}
-              jobs={jobs}
-              loading={loading}
-              activeRecordingId={activeRecordingId}
-              deletingRecordingId={deletingRecordingId}
-              onSelectActiveRecording={setActiveRecordingId}
-              onPrepareRecording={handlePrepareFromLibrary}
-              onDeleteRecording={(recording) => void handleDeleteRecording(recording)}
-              onGoDiscover={() => navigate("discover")}
-              onGoQueue={() => navigate("queue")}
-            />
+          {activeView === "playback" && (
+            <Setlist player={player} library={() => navigate("library")} />
           )}
-
+          <div
+            className={
+              activeView === "library" && player.recording ? "library-layout" : "player-layout"
+            }
+          >
+            <KaraokePlayer
+              player={player}
+              mini={activeView !== "library"}
+              onLibrary={() => navigate("library")}
+              onQueue={() => navigate("playback")}
+              report={(msg) => showNotice("error", msg)}
+            />
+            {activeView === "library" && (
+              <LibraryView
+                recordings={recordings}
+                jobs={jobs}
+                loading={loading}
+                activeRecordingId={player.recording?.id ?? null}
+                player={player}
+                deletingRecordingId={deletingRecordingId}
+                onPrepareRecording={handlePrepareFromLibrary}
+                onDeleteRecording={(recording) => void handleDeleteRecording(recording)}
+                onGoDiscover={() => navigate("discover")}
+                onGoQueue={() => navigate("queue")}
+              />
+            )}
+          </div>
           {activeView === "queue" && (
             <QueueView
               jobs={jobs}
@@ -502,7 +476,7 @@ export default function Dashboard() {
               onRefreshDashboard={() => load({ silent: true })}
               onAllRecordingsCleared={() => {
                 setSelected(null);
-                setActiveRecordingId(null);
+                player.remove();
               }}
             />
           )}

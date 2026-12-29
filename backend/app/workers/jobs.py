@@ -1,11 +1,11 @@
 import asyncio
+import os
 from collections import defaultdict
-from contextlib import suppress
 
 from sqlalchemy import delete, select
 
 from ..database import SessionLocal
-from ..models import ProcessingJob
+from ..models import ProcessingJob, utcnow
 from ..schemas import JobRead
 from .pipeline import RecordingPipeline
 
@@ -16,29 +16,30 @@ class JobManager:
         self._queued_jobs: set[int] = set()
         self._active_jobs: set[int] = set()
         self._subscribers: dict[int, set[asyncio.Queue[dict]]] = defaultdict(set)
-        self._worker: asyncio.Task | None = None
+        self._loop = None
+        self._workers: list[asyncio.Task] = []
+        self._preparing: dict[int, int] = {}
         self.pipeline = pipeline or RecordingPipeline()
 
     async def start(self) -> None:
-        if self._worker is not None:
+        if self._workers:
             return
-        self._worker = asyncio.create_task(self._run())
+        self._loop = asyncio.get_running_loop()
+        slots = 1 if os.getenv("KARAOKE_PIPELINE_SLOTS") == "1" else 2
+        self._workers = [asyncio.create_task(self._run()) for _ in range(slots)]
         with SessionLocal() as db:
             ids = db.scalars(
-                select(ProcessingJob.id).where(
-                    ProcessingJob.status.in_(("pending", "running"))
-                )
+                select(ProcessingJob.id).where(ProcessingJob.status.in_(("pending", "running")))
             ).all()
         for job_id in ids:
             self._queued_jobs.add(job_id)
             self._queue.put_nowait(job_id)
 
     async def stop(self) -> None:
-        if self._worker is not None:
-            self._worker.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._worker
-            self._worker = None
+        for worker in self._workers:
+            worker.cancel()
+        await asyncio.gather(*self._workers, return_exceptions=True)
+        self._workers.clear()
         self._queued_jobs.clear()
         self._active_jobs.clear()
         await self.pipeline.close()
@@ -50,15 +51,7 @@ class JobManager:
         await self._queue.put(job_id)
 
     def has_active_recording(self, recording_id: int) -> bool:
-        for job_id in list(self._active_jobs):
-            job = self.get_job(job_id)
-            if (
-                job
-                and job.recording_id == recording_id
-                and job.status in {"pending", "running"}
-            ):
-                return True
-        return False
+        return recording_id in self._preparing.values()
 
     def subscribe(self, job_id: int) -> asyncio.Queue[dict]:
         queue: asyncio.Queue[dict] = asyncio.Queue()
@@ -98,7 +91,7 @@ class JobManager:
         if job_id in self._active_jobs:
             abort = getattr(self.pipeline, "abort", None)
             if abort is not None:
-                await abort()
+                await abort(job_id)
         self._queued_jobs.discard(job_id)
         return cancelled
 
@@ -124,6 +117,8 @@ class JobManager:
             job.status = "pending"
             job.current_stage = "queued"
             job.progress = 0
+            job.metrics = None
+            job.started_at = None
             job.error_message = None
             job.cancel_requested = False
             db.commit()
@@ -136,6 +131,7 @@ class JobManager:
         statement = delete(ProcessingJob).where(
             ProcessingJob.status.in_(("completed", "failed", "cancelled"))
         )
+        statement = statement.where(ProcessingJob.id.not_in(list(self._active_jobs)))
         with SessionLocal() as db:
             result = db.execute(statement)
             db.commit()
@@ -144,6 +140,9 @@ class JobManager:
     async def _run(self) -> None:
         while True:
             job_id = await self._queue.get()
+            if job_id not in self._queued_jobs or job_id in self._active_jobs:
+                self._queue.task_done()
+                continue
             self._queued_jobs.discard(job_id)
             self._active_jobs.add(job_id)
             try:
@@ -156,17 +155,29 @@ class JobManager:
                 if job.recording_id is None:
                     await self._process_placeholder(job_id)
                 else:
+                    if self.has_active_recording(job.recording_id):
+                        self._update(
+                            job_id,
+                            status="failed",
+                            current_stage="failed",
+                            error_message="Another job is processing this recording",
+                        )
+                        continue
+                    self._preparing[job_id] = job.recording_id
                     await self.pipeline.run(
                         job_id,
                         job.recording_id,
                         self._update,
-                        lambda: self._cancel_requested(job_id),
+                        lambda jid=job_id: self._cancel_requested(jid),
                     )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self._update(job_id, status="failed", current_stage="failed", error_message=str(exc))
+                self._update(
+                    job_id, status="failed", current_stage="failed", error_message=str(exc)
+                )
             finally:
+                self._preparing.pop(job_id, None)
                 self._active_jobs.discard(job_id)
                 self._queue.task_done()
 
@@ -192,7 +203,7 @@ class JobManager:
     def _cancel_requested(self, job_id: int) -> bool:
         with SessionLocal() as db:
             job = db.get(ProcessingJob, job_id)
-            return bool(job and job.cancel_requested)
+            return job is None or job.cancel_requested
 
     def _update(self, job_id: int, **changes: object) -> None:
         with SessionLocal() as db:
@@ -201,6 +212,9 @@ class JobManager:
                 return
             if job.status == "cancelled" and changes.get("status") != "cancelled":
                 return
+            if changes.get("current_stage") == "validating_recording":
+                job.started_at = utcnow()
+                job.metrics = None
             for key, value in changes.items():
                 setattr(job, key, value)
             db.commit()
@@ -208,5 +222,10 @@ class JobManager:
         self._broadcast(job_id, payload)
 
     def _broadcast(self, job_id: int, payload: dict) -> None:
-        for queue in list(self._subscribers[job_id]):
+        # Acquisition callbacks run on a worker thread.
+        if self._loop and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._deliver, job_id, payload)
+
+    def _deliver(self, job_id, payload):
+        for queue in list(self._subscribers.get(job_id, ())):
             queue.put_nowait(payload)

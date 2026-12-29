@@ -35,7 +35,7 @@ export function isRecordingReady(recording: Recording): boolean {
 export function getPipelineStepIndex(stage: string, status: JobStatus): number {
   if (status === "completed") return PIPELINE_STEPS.length;
   const normalized = stage.toLowerCase();
-  if (normalized === "loading_model" || normalized.startsWith("separating_vocals")) {
+  if (normalized === "waiting_for_model" || normalized === "loading_model" || normalized.startsWith("separating_vocals")) {
     return PIPELINE_STEPS.findIndex((step) => step.key === "separating_vocals");
   }
   const idx = PIPELINE_STEPS.findIndex((step) => normalized.startsWith(step.key));

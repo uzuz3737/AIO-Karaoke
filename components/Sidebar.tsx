@@ -5,6 +5,7 @@ import {
   BrandMarkIcon,
   LibraryIcon,
   QueueIcon,
+  MusicIcon,
   SearchIcon,
   SettingsIcon,
 } from "./Icons";
@@ -15,6 +16,7 @@ interface SidebarProps {
   health: Health | null;
   libraryCount: number;
   activeJobCount: number;
+  upcoming: number;
 }
 
 const NAV_ITEMS: Array<{
@@ -25,7 +27,8 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: "discover", label: "Discover", description: "Search & import", Icon: SearchIcon },
   { id: "library", label: "Library", description: "Play & sing", Icon: LibraryIcon },
-  { id: "queue", label: "Queue", description: "Live pipeline", Icon: QueueIcon },
+  { id: "playback", label: "Up next", description: "Queue & playlists", Icon: MusicIcon },
+  { id: "queue", label: "Processing", description: "Live pipeline", Icon: QueueIcon },
   { id: "settings", label: "Settings", description: "Engine & system", Icon: SettingsIcon },
 ];
 
@@ -35,6 +38,7 @@ export default function Sidebar({
   health,
   libraryCount,
   activeJobCount,
+  upcoming,
 }: SidebarProps) {
   const ffmpegReady = Boolean(health?.ffmpeg_available && health?.ffprobe_available);
 
@@ -54,11 +58,13 @@ export default function Sidebar({
         {NAV_ITEMS.map(({ id, label, Icon }) => {
           const isActive = activeView === id;
           const badge =
-            id === "library" && libraryCount > 0
-              ? libraryCount
-              : id === "queue" && activeJobCount > 0
-                ? activeJobCount
-                : null;
+            id === "playback" && upcoming
+              ? upcoming
+              : id === "library" && libraryCount > 0
+                ? libraryCount
+                : id === "queue" && activeJobCount > 0
+                  ? activeJobCount
+                  : null;
 
           return (
             <button
@@ -73,9 +79,7 @@ export default function Sidebar({
               {badge !== null && (
                 <span
                   className={
-                    id === "queue" && activeJobCount > 0
-                      ? "nav-badge nav-badge-live"
-                      : "nav-badge"
+                    id === "queue" && activeJobCount > 0 ? "nav-badge nav-badge-live" : "nav-badge"
                   }
                 >
                   {badge}
@@ -104,7 +108,7 @@ export default function Sidebar({
                 ? ffmpegReady
                   ? "FFmpeg & FFprobe ready"
                   : "FFmpeg tools missing"
-                : "Waiting for port 8000"}
+                : "Waiting for server"}
             </span>
           </div>
         </div>

@@ -1,6 +1,6 @@
 export type JobStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
 
-export type AppView = "discover" | "library" | "queue" | "settings";
+export type AppView = "discover" | "library" | "playback" | "queue" | "settings";
 
 export type QueueFilter = "all" | "active" | "finished";
 
@@ -13,6 +13,18 @@ export interface ProcessingJob {
   recording_id: number | null;
   current_stage: string;
   progress: number;
+  started_at: string | null;
+  metrics: {
+    engine: string;
+    device: string;
+    model: string;
+    chunk?: number;
+    total_chunks?: number;
+    eta_seconds?: number;
+    inference_seconds: number;
+    percent?: number;
+    phase: string;
+  } | null;
   status: JobStatus;
   error_message: string | null;
   cancel_requested: boolean;
@@ -29,6 +41,8 @@ export interface Health {
 }
 
 export interface SettingsData {
+  engine: string;
+  method: string;
   model_name: string;
   device: string;
   info: Record<string, string>;
