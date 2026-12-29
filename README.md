@@ -2,27 +2,37 @@
 
 A local karaoke studio for Linux, Windows and macOS. FastAPI serves the exported Next.js interface, media, WebSockets and SQLite API on one loopback port. Run one server process per library.
 
-## Install
+## Quick start
 
 Start with Python 3.11 or 3.12 including venv, Node.js 22+ with npm, FFmpeg and FFprobe. The launcher also looks for FFmpeg tools in `runtime/bin`. On Ubuntu, install the venv package matching your Python version. The source installation builds the interface once and needs internet access. Daily playback works without a Node.js server.
 
-From the project directory on Linux or macOS, run
+Git needs access to this private GitHub repository. Sign in with your Git credential manager if prompted. From the folder where you want to keep the project, run the command for your system. It clones the repository, creates a Python environment, installs dependencies, builds the interface, checks the environment and opens the local studio.
+
+**Linux and macOS**
 
 ```bash
-python3 karaoke.py install
-python3 karaoke.py doctor
-python3 karaoke.py start
+git clone https://github.com/uzuz3737/AIO-Karaoke.git && cd AIO-Karaoke && python3 karaoke.py setup --open
 ```
 
-On Windows, use PowerShell
+**Windows PowerShell**
 
 ```powershell
-py -3.12 karaoke.py install
-py -3.12 karaoke.py doctor
-py -3.12 karaoke.py start
+git clone https://github.com/uzuz3737/AIO-Karaoke.git; if ($?) { py -3.12 .\AIO-Karaoke\karaoke.py setup --open }
 ```
 
-Use the optional flag `start --open` to launch your local browser automatically. Otherwise open [the studio](http://127.0.0.1:8000). Use Ctrl+C to stop or change the port with `start --port 8100`. The base install supports library management and playback of prepared tracks. For new separations choose one of the engines below.
+Add `--ml` after `setup` for native vocal separation. The base install supports playback of prepared tracks and separately installed UVR 6. On a headless machine, omit `--open`. The studio listens on [127.0.0.1:8000](http://127.0.0.1:8000) on the computer running the command. Use Ctrl+C to stop.
+
+### Existing checkout
+
+Run these commands inside `AIO-Karaoke`. On Windows, replace `python3` with `py -3.12`.
+
+| Task | Command |
+| --- | --- |
+| Install and launch with native separation | `python3 karaoke.py setup --ml --open` |
+| Start again without reinstalling | `python3 karaoke.py start --open` |
+| Start on another port | `python3 karaoke.py start --port 8100 --open` |
+| Install without starting | `python3 karaoke.py install` |
+| Check dependencies | `python3 karaoke.py doctor` |
 
 ### Separation engines
 
