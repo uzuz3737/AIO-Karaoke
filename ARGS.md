@@ -64,4 +64,4 @@ Each row is a separate task. Use the column for your system.
 | Listen on all IPv4 interfaces | `python3 karaoke.py start --host 0.0.0.0 --port 8000` | `py -3.12 karaoke.py start --host 0.0.0.0 --port 8000` |
 | Show built-in help | `python3 karaoke.py --help` | `py -3.12 karaoke.py --help` |
 
-For storage paths, model locations and processing settings, see [the environment variable examples](.env.example). Set backend variables in your shell before launching the studio.
+Python dependencies use uv by default with automatic fallback to pip. Set `KARAOKE_PACKAGE_MANAGER=pip` in your shell before launching the studio to use pip for both launcher and browser-based component installs. For storage paths, model locations and processing settings, see [the environment variable examples](.env.example).

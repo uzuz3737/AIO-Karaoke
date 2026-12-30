@@ -6,7 +6,7 @@ A local karaoke studio for Linux, Windows and macOS. FastAPI serves the exported
 
 Start with Git access to the private repository and Python 3.12 or an updated Python 3.11 with the standard `venv` module. The launcher can bootstrap pip inside `.venv` when Python lacks `ensurepip`.
 
-Setup installs the core Python service and builds the frontend with Node.js. It downloads Node.js and npm into the project when a compatible installation is unavailable. No administrator access or permanent PATH change is needed.
+Setup installs the core Python service and builds the frontend with Node.js. It downloads Node.js and npm into the project when a compatible installation is unavailable. Python dependencies use uv when available. Setup can install a project-local copy of uv and falls back to pip if uv cannot install the packages. No administrator access or permanent PATH change is needed.
 
 ### 1. Clone the repository
 
@@ -37,7 +37,7 @@ On a headless server, omit `--open` and use the address printed by the launcher.
 
 **Set up Karaoke** opens the first time you visit the studio. Select **FFmpeg** and **UVR 6** to prepare songs. Choose **UVR 6 for NVIDIA** if your Linux or Windows server has a compatible NVIDIA GPU, or add **Lyric transcription** for local ASR. You can skip the downloads and use the library as-is.
 
-Use **Settings → Components** to install or remove managed copies later. The server keeps your library, prepared stems, lyrics and cached models. Existing system tools and externally configured engines stay available. Component changes wait for processing jobs to finish.
+Use **Settings → Components** to install or remove managed copies later. Both screens show the active step, elapsed time and archive download size when known. The server keeps your library, prepared stems, lyrics and cached models. Existing system tools and externally configured engines stay available. Component changes wait for processing jobs to finish.
 
 For headless, scripted or legacy setups, see the optional flags in [ARGS.md](ARGS.md). Use `python3 karaoke.py doctor` to inspect the install, or `doctor --fix` to repair the local toolchain.
 
@@ -59,7 +59,8 @@ From a second device, open the server’s actual address, for example `http://19
 | --- | --- |
 | `runtime/<platform>/node/` | Node.js and npm from the Node.js distribution |
 | `runtime/<platform>/media/` | FFmpeg and FFprobe from the third-party `@seankit` packages on npm |
-| `runtime/cache/` | pip and npm download caches and default ML caches |
+| `runtime/cache/` | uv, pip and npm download caches and default ML caches |
+| `runtime/uv/.venv/` | Project-local copy of uv when installed by setup |
 | `.venv/`, `node_modules/` | Python and frontend dependencies |
 | `engines/asr/.venv/` | Isolated faster-whisper runtime |
 | `models/asr/` | Optional faster-whisper model cache |
@@ -93,7 +94,7 @@ Open **Settings → Models** to browse the catalog bundled with the project-mana
 ## Run a session
 
 1. Use **Home** to pick up a session, open ready songs or find favorites. Press **Ctrl+K** or **⌘K** to search the local library as you type. Press Enter to search YouTube or resolve a link. For a local file, use **Import local file** and enter its absolute path on the server. Keep the original file in place.
-2. Select **Prepare**. Confirm permission when a download is needed, then start processing. You can keep browsing and playing songs. **Processing** shows elapsed time, download speed and size, model, device setting and estimated time left when available. Managed UVR 6 reports its separation percentage when the model provides one. A moving bar without a percentage means progress is unknown. Expand **System resources** for server CPU, RAM, storage and available NVIDIA readings.
+2. Select **Prepare**. Choose **Download audio and process** or **Download video and process** for a recording you have permission to save. For a local file, choose **Process recording**. You can keep browsing and playing songs. **Processing** shows elapsed time, download speed and size, model, device setting and estimated time left when available. Managed UVR 6 reports its separation percentage when the model provides one. A moving bar without a percentage means progress is unknown. Expand **System resources** for server CPU, RAM, storage and available NVIDIA readings.
 3. On a ready song, the play button starts it immediately. **Add to queue** appends it and **More actions → Play next** puts it first. Neither interrupts playback. Open **Up next** to reorder songs, assign singers, shuffle, repeat, set a countdown or skip ahead. On smaller screens the queue opens as a separate view.
 4. In **Playlists**, save the current song and upcoming songs together. **Play playlist** replaces the lineup. **Append** adds it to the end. The queue, favorites, history and playlists live in `storage/playback.json`. Reloading restores the selected song paused at the beginning. Use one host tab to avoid conflicting updates.
 5. Select the current song in the bottom bar to open **Stage**. **Mixer** controls the backing track, guide vocals, volume and local video timing. Mix settings last until reload. Space toggles playback, M switches mixes, F toggles fullscreen and ? opens keyboard help. Fullscreen keeps the video’s aspect ratio. Move the pointer or tap to show controls. They hide again when you stop moving. **TV display** opens a muted second window. Move it to the TV, then press F or double-click for fullscreen. Space and M also work from the TV window. Audio stays in the studio. Browser autoplay rules and buffering can delay transitions.

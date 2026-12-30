@@ -2,36 +2,33 @@
 
 import { formatDuration, isRecordingReady } from "../lib/format";
 import type { Recording } from "../types";
-import { CheckIcon, MusicIcon, PlayIcon, SparklesIcon } from "./Icons";
+import { MusicIcon, PlayIcon, SparklesIcon } from "./Icons";
 
 interface SelectionBarProps {
   recording: Recording;
-  allowDownload: boolean;
   processing: boolean;
   downloadVideo: boolean;
   onDownloadVideoChange: (enabled: boolean) => void;
   hasActiveJob: boolean;
-  onAllowDownloadChange: (checked: boolean) => void;
-  onProcess: () => void;
+  onProcess: (allowDownload: boolean) => void;
   onOpenStudio: (recording: Recording) => void;
   onViewQueue: () => void;
 }
 
 export default function SelectionBar({
   recording,
-  allowDownload,
   processing,
   downloadVideo,
   onDownloadVideoChange,
   hasActiveJob,
-  onAllowDownloadChange,
   onProcess,
   onOpenStudio,
   onViewQueue,
 }: SelectionBarProps) {
   const ready = isRecordingReady(recording);
   const needsDownload =
-    downloadVideo || (!recording.local_audio_path && !recording.normalized_path);
+    downloadVideo ||
+    (!!recording.source_url && !recording.local_audio_path && !recording.normalized_path);
   const offerFormat =
     !!recording.source_url &&
     !ready &&
@@ -116,22 +113,9 @@ export default function SelectionBar({
               <p className="selection-note">Your existing stems will be reused.</p>
             )}
             {needsDownload ? (
-              <label className={allowDownload ? "permission-card checked" : "permission-card"}>
-                <input
-                  type="checkbox"
-                  checked={allowDownload}
-                  disabled={processing}
-                  onChange={(event) => onAllowDownloadChange(event.target.checked)}
-                />
-                <span className="permission-check" aria-hidden="true">
-                  {allowDownload && <CheckIcon size={12} />}
-                </span>
-                <span className="permission-copy">
-                  {downloadVideo
-                    ? "I have permission to download this recording’s audio and video for local use."
-                    : "I have permission to download this recording’s audio for local processing."}
-                </span>
-              </label>
+              <p className="selection-note">
+                Download only recordings you have permission to save.
+              </p>
             ) : (
               <p className="selection-note">
                 Local source is available. Ready to normalize and separate stems.
@@ -141,12 +125,20 @@ export default function SelectionBar({
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={onProcess}
-                disabled={processing || (needsDownload && !allowDownload)}
+                onClick={() => onProcess(needsDownload)}
+                disabled={processing}
               >
                 <SparklesIcon size={15} />
                 <span>
-                  {processing ? "Starting…" : ready ? "Download video" : "Process recording"}
+                  {processing
+                    ? "Starting…"
+                    : ready
+                      ? "Download video"
+                      : needsDownload
+                        ? downloadVideo
+                          ? "Download video and process"
+                          : "Download audio and process"
+                        : "Process recording"}
                 </span>
               </button>
             </div>

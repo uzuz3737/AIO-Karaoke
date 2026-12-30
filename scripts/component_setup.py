@@ -5,11 +5,11 @@ from importlib.util import find_spec
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import venv
 
-from . import local_tools, uvr_install
+from . import local_tools, python_packages, uvr_install
+from .install_progress import report
 
 COMPONENTS = ("media", "uvr", "uvr-cuda", "asr")
 
@@ -35,11 +35,8 @@ def install_asr(root):
     if marker.is_file() and python.is_file():
         return
     venv.create(python.parents[1], with_pip=find_spec("ensurepip") is not None)
-    local_tools.seed_pip(root, python)
-    subprocess.run(
-        [python, "-m", "pip", "install", "-r", root / "backend/requirements-asr.txt"],
-        check=True,
-    )
+    python_packages.install(root, python, "-r", root / "backend/requirements-asr.txt", phase="asr")
+    report("finalize")
     marker.touch()
 
 
@@ -48,6 +45,7 @@ def manage(root, action, component):
     if folder.is_symlink() or not folder.resolve().is_relative_to(root.resolve()):
         raise ValueError("Component directory is outside the project.")
     if action == "remove":
+        report("remove")
         if folder.is_dir():
             # Move executables out of the search path before deleting the managed copy.
             with tempfile.TemporaryDirectory(prefix=".remove-", dir=folder.parent) as tmp:

@@ -38,7 +38,7 @@ def require_studio_origin(request: Request):
 
 
 @router.get("")
-def list_components(request: Request):
+async def list_components(request: Request):
     return request.app.state.components.status()
 
 

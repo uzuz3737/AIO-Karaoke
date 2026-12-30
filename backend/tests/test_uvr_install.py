@@ -137,11 +137,12 @@ def test_failed_gpu_upgrade_keeps_existing_cpu_runtime(installer, tmp_path, monk
     assert installer.command()[0] == str(cpu)
 
 
-def test_gpu_pip_plan_uses_cuda_wheels_and_gpu_onnx(installer, tmp_path, monkeypatch):
+def test_gpu_package_plan_uses_cuda_wheels_and_gpu_onnx(installer, tmp_path, monkeypatch):
     cuda_python = installer.local_tools.managed_python(tmp_path, cuda=True)
     cuda_python.parent.mkdir(parents=True)
     monkeypatch.setattr(installer.venv, "create", Mock())
-    monkeypatch.setattr(installer.local_tools, "seed_pip", Mock())
+    install = Mock()
+    monkeypatch.setattr(installer.python_packages, "install", install)
 
     def fetch(_, folder):
         archive = folder / "fixture.zip"
@@ -150,8 +151,9 @@ def test_gpu_pip_plan_uses_cuda_wheels_and_gpu_onnx(installer, tmp_path, monkeyp
 
     monkeypatch.setattr(installer.local_tools, "fetch", fetch)
     installer.install_package(tmp_path, cuda_python, cuda=True)
-    pytorch, uvr = (call.args[0] for call in installer.subprocess.run.call_args_list)
-    assert "https://download.pytorch.org/whl/cu128" in pytorch
-    assert "torch==2.11.0+cu128" in pytorch
-    assert "onnxruntime-gpu>=1.21,<1.27" in uvr
-    assert "onnxruntime>=1.17" not in uvr
+    pytorch, uvr = install.call_args_list
+    assert pytorch.args[:2] == uvr.args[:2] == (tmp_path, cuda_python)
+    assert "https://download.pytorch.org/whl/cu128" in pytorch.args
+    assert "torch==2.11.0+cu128" in pytorch.args
+    assert "onnxruntime-gpu>=1.21,<1.27" in uvr.args
+    assert "onnxruntime>=1.17" not in uvr.args

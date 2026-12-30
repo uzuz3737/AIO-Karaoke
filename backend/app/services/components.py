@@ -8,7 +8,9 @@ import platform
 import shutil
 import signal
 import sys
+import tempfile
 from threading import Lock
+from time import monotonic
 
 from .asr import asr_interpreter, managed_asr_python
 from .storage import ROOT_DIR, STORAGE_DIR
@@ -73,21 +75,34 @@ class ComponentManager:
     def __init__(self):
         self.task: asyncio.Task | None = None
         self.operation: dict | None = None
+        self.progress_file: Path | None = None
+        self.started_at = 0.0
 
     @property
     def busy(self):
         return self.task is not None and not self.task.done()
 
     def status(self):
+        operation = self.operation.copy() if self.operation else None
+        if operation and operation["state"] == "running":
+            operation["elapsed_seconds"] = int(monotonic() - self.started_at)
+            if self.progress_file is not None:
+                try:
+                    operation["progress"] = json.loads(self.progress_file.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    # A newly started installer may not have published a step yet.
+                    pass
         return {
             "initialized": setup_marker().is_file(),
             "components": status_rows(),
-            "operation": self.operation,
+            "operation": operation,
         }
 
     def launch(self, action: str, selection: list[str]):
         if self.busy or not maintenance.acquire(blocking=False):
             raise ValueError("Another component or model maintenance operation is active.")
+        self.started_at = monotonic()
+        self.progress_file = None
         self.operation = {
             "action": action, "selected": selection, "current": selection[0],
             "completed": [], "state": "running", "error": None,
@@ -100,13 +115,18 @@ class ComponentManager:
         log = ROOT_DIR / "runtime/component-install.log"
         try:
             log.parent.mkdir(parents=True, exist_ok=True)
-            with log.open("wb") as stream:
+            with (
+                tempfile.TemporaryDirectory(dir=log.parent, prefix="component-progress-") as directory,
+                log.open("wb") as stream,
+            ):
                 for component in selection:
                     operation["current"] = component
+                    self.progress_file = Path(directory) / f"{component}.json"
                     process = await asyncio.create_subprocess_exec(
                         sys.executable, "-m", "scripts.component_setup", action, component,
                         cwd=ROOT_DIR, stdin=asyncio.subprocess.DEVNULL,
                         stdout=stream, stderr=asyncio.subprocess.STDOUT,
+                        env={**os.environ, "KARAOKE_COMPONENT_PROGRESS": str(self.progress_file)},
                         start_new_session=os.name != "nt",
                     )
                     try:
@@ -128,6 +148,8 @@ class ComponentManager:
             operation["state"] = "failed"
             operation["error"] = "Could not complete this operation. Check disk space and connectivity, then retry. Details are in runtime/component-install.log on the server."
         finally:
+            operation["elapsed_seconds"] = int(monotonic() - self.started_at)
+            self.progress_file = None
             maintenance.release()
 
     @staticmethod

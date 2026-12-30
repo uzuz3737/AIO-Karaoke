@@ -25,6 +25,7 @@ def launcher(monkeypatch, tmp_path):
     monkeypatch.setattr(karaoke.local_tools, "ensure_node", Mock(return_value="npm"))
     monkeypatch.setattr(karaoke.local_tools, "ensure_media", Mock())
     monkeypatch.setattr(karaoke.local_tools, "seed_pip", Mock())
+    monkeypatch.setattr(karaoke.python_packages, "install", Mock())
     monkeypatch.setattr(karaoke.uvr_install, "ensure", Mock())
     monkeypatch.setattr(karaoke.venv, "create", Mock())
     monkeypatch.setattr(karaoke, "run", Mock())
@@ -36,8 +37,8 @@ def launcher(monkeypatch, tmp_path):
 def test_setup_builds_and_launches(launcher, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["karaoke.py", "setup", "--ml", "--open", "--port", "8100"])
     assert launcher.main() == 0
-    pip, ci, build = launcher.run.call_args_list
-    assert pip.args[-1].name == "requirements-ml.txt"
+    ci, build = launcher.run.call_args_list
+    assert launcher.python_packages.install.call_args.args[-1].name == "requirements-ml.txt"
     assert ci.args[:2] == ("npm", "ci")
     assert build.args == ("npm", "run", "build")
     launcher.uvr_install.ensure.assert_not_called()
@@ -49,7 +50,7 @@ def test_setup_builds_and_launches(launcher, monkeypatch):
 def test_install_does_not_launch(launcher, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["karaoke.py", "install"])
     launcher.main()
-    assert launcher.run.call_args_list[0].args[-1].name == "requirements.txt"
+    assert launcher.python_packages.install.call_args.args[-1].name == "requirements.txt"
     launcher.local_tools.ensure_node.assert_called_once_with(launcher.ROOT, local=False)
     launcher.local_tools.ensure_media.assert_not_called()
     launcher.uvr_install.ensure.assert_not_called()
@@ -58,7 +59,7 @@ def test_install_does_not_launch(launcher, monkeypatch):
 
 def test_failed_build_never_starts_old_ui(launcher, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["karaoke.py", "setup"])
-    launcher.run.side_effect = [None, None, CalledProcessError(1, "npm run build")]
+    launcher.run.side_effect = [None, CalledProcessError(1, "npm run build")]
     with pytest.raises(CalledProcessError):
         launcher.main()
     launcher.start.assert_not_called()

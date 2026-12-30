@@ -76,7 +76,6 @@ export default function Dashboard() {
   const lyricsChanged = () => setLyricsRevision((revision) => revision + 1);
   const [selected, setSelected] = useState<Recording | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
-  const [allowDownload, setAllowDownload] = useState(false);
   const [downloadVideo, setDownloadVideo] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [clearingJobs, setClearingJobs] = useState(false);
@@ -226,7 +225,7 @@ export default function Dashboard() {
     }
   }
 
-  async function handleProcessSelected() {
+  async function handleProcessSelected(allowDownload: boolean) {
     if (!selected) return;
     setProcessError("");
     setProcessing(true);
@@ -236,7 +235,6 @@ export default function Dashboard() {
       setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
       const title = selected.title;
       setSelected(null);
-      setAllowDownload(false);
       showNotice("info", `Started processing "${title}".`, "View processing", () =>
         navigate("queue"),
       );
@@ -310,7 +308,6 @@ export default function Dashboard() {
   function prepare(r: Recording, withVideo = false) {
     setDownloadVideo(withVideo);
     setSelected(r);
-    setAllowDownload(false);
     setProcessError("");
   }
   const handleJobCompleted = useCallback(
@@ -717,15 +714,10 @@ export default function Dashboard() {
         >
           <SelectionBar
             recording={selected}
-            allowDownload={allowDownload}
             downloadVideo={downloadVideo}
-            onDownloadVideoChange={(enabled) => {
-              setDownloadVideo(enabled);
-              setAllowDownload(false);
-            }}
+            onDownloadVideoChange={setDownloadVideo}
             processing={processing}
             hasActiveJob={jobs.some((j) => j.recording_id === selected.id && isJobActive(j))}
-            onAllowDownloadChange={setAllowDownload}
             onProcess={handleProcessSelected}
             onOpenStudio={handleOpenStudio}
             onViewQueue={() => {

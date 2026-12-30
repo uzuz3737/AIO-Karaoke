@@ -671,68 +671,6 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.permission-card {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1;
-  min-width: 240px;
-  padding: 10px 13px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-input);
-  cursor: pointer;
-  transition:
-    border-color 140ms var(--ease),
-    background 140ms var(--ease);
-}
-
-.permission-card.checked {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-}
-
-.permission-card input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.permission-card:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.permission-check {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  border: 1.5px solid var(--text-muted);
-  color: var(--accent-ink);
-  flex-shrink: 0;
-  transition:
-    background 140ms var(--ease),
-    border-color 140ms var(--ease);
-}
-
-.permission-card.checked .permission-check {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.permission-copy {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  line-height: 1.4;
-}
-
-.permission-card.checked .permission-copy {
-  color: var(--text);
-}
-
 .stage-viewport {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -2444,9 +2382,6 @@ dialog::backdrop {
 .selection-actions button {
   width: 100%;
 }
-.permission-card:focus-within {
-  outline: 2px solid var(--accent);
-}
 .panel-header,
 .job-title-row,
 .panel-actions,
@@ -2787,6 +2722,35 @@ details {
 .component-content {
   display: grid;
   gap: 14px;
+}
+.component-progress {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 0;
+}
+.component-progress-heading,
+.component-progress-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.component-progress-step {
+  width: 100%;
+  min-width: 0;
+}
+.component-progress-asset {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.component-progress progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--accent);
+}
+.component-progress-metrics {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .component-list {
   display: grid;

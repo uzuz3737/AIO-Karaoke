@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Captions, Clapperboard, Cpu, AudioLines } from "lucide-react";
 import { requestJson } from "../lib/api";
+import { formatDuration } from "../lib/format";
 import ConfirmButton from "./ConfirmButton";
 import Modal from "./Modal";
 
@@ -22,6 +23,14 @@ type Operation = {
   completed: ComponentId[];
   state: "running" | "completed" | "failed";
   error: string | null;
+  elapsed_seconds?: number;
+  progress?: {
+    phase: string;
+    asset: string | null;
+    downloaded: number | null;
+    total: number | null;
+    manager: "uv" | "pip" | null;
+  };
 };
 export type SetupStatus = {
   initialized: boolean;
@@ -47,6 +56,62 @@ const items = {
     icon: Captions,
   },
 };
+
+const steps: Record<string, string> = {
+  bootstrap: "Setting up uv",
+  download: "Downloading",
+  verify: "Verifying checksum",
+  extract: "Extracting",
+  torch: "Installing PyTorch",
+  uvr_runtime: "Installing UVR 6 dependencies",
+  asr: "Installing transcription dependencies",
+  python_packages: "Installing Python packages",
+  check: "Checking installation",
+  finalize: "Finishing installation",
+  remove: "Removing local files",
+};
+
+function InstallProgress({ operation }: { operation: Operation }) {
+  const { progress, elapsed_seconds, action } = operation;
+  const phase = progress?.phase ?? "";
+  const step = steps[phase] ?? "Preparing…";
+  const downloaded = phase === "download" ? progress?.downloaded : null;
+  const total = progress?.total;
+  const knownSize = downloaded != null && total != null && total > 0;
+
+  return (
+    <div className="notice notice-info component-progress">
+      <div className="component-progress-heading" role="status">
+        <strong>
+          {action === "install" ? "Installing " : "Removing "}
+          {items[operation.current].title}
+        </strong>
+        <span>
+          {operation.completed.length} of {operation.selected.length} done
+        </span>
+        <span className="component-progress-step">
+          {step}
+          {progress?.manager ? ` with ${progress.manager}` : ""}
+          {progress?.asset && <span className="component-progress-asset">{progress.asset}</span>}
+        </span>
+      </div>
+      <progress
+        aria-label="Current component progress"
+        max={knownSize ? total : 1}
+        value={knownSize ? Math.min(downloaded, total) : undefined}
+      />
+      <div className="component-progress-metrics">
+        {downloaded != null && (
+          <span>
+            {(downloaded / 1024 ** 2).toFixed(1)}
+            {knownSize ? ` / ${(total / 1024 ** 2).toFixed(1)}` : ""} MiB
+          </span>
+        )}
+        <span>Elapsed {formatDuration(elapsed_seconds)}</span>
+      </div>
+    </div>
+  );
+}
 
 export default function ComponentsSetup({
   firstRun = false,
@@ -171,24 +236,14 @@ export default function ComponentsSetup({
         </div>
       )}
       {!data && !error && <p role="status">Checking this server…</p>}
-      {operation && (
+      {operation && running && <InstallProgress operation={operation} />}
+      {operation && !running && (
         <div
           className={operation.state === "failed" ? "notice notice-error" : "notice notice-info"}
           role={operation.state === "failed" ? "alert" : "status"}
         >
-          {running && <span className="spinner" aria-hidden="true" />}
-          <span>
-            {running
-              ? (operation.action === "install" ? "Installing " : "Removing ") +
-                items[operation.current].title +
-                " · " +
-                operation.completed.length +
-                " of " +
-                operation.selected.length +
-                " done"
-              : (operation.error ??
-                (operation.action === "install" ? "Installation complete." : "Removal complete."))}
-          </span>
+          {operation.error ??
+            (operation.action === "install" ? "Installation complete." : "Removal complete.")}
         </div>
       )}
       <div className="component-list">

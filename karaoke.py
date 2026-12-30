@@ -13,7 +13,7 @@ import tarfile
 import venv
 import zipfile
 
-from scripts import component_setup, local_tools, uvr_install
+from scripts import component_setup, local_tools, python_packages, uvr_install
 
 ROOT = Path(__file__).resolve().parent
 ENV = ROOT / ".venv"
@@ -160,7 +160,7 @@ def main():
             except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                 parser.error(f"Could not install pip into .venv: {exc}")
         requirements = "requirements-ml.txt" if args.ml else "requirements.txt"
-        run(PYTHON, "-m", "pip", "install", "-r", ROOT / "backend" / requirements)
+        python_packages.install(ROOT, PYTHON, "-r", ROOT / "backend" / requirements)
         if args.asr:
             try:
                 component_setup.install_asr(ROOT)

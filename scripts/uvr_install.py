@@ -10,7 +10,8 @@ import sys
 import tempfile
 import venv
 
-from . import local_tools
+from . import local_tools, python_packages
+from .install_progress import report
 
 SPEC = local_tools.LOCK["uvr6"]
 MODEL = "UVR-MDX-NET Inst HQ 5"
@@ -38,8 +39,6 @@ def ensure_model(folder):
 def install_package(root, python, *, cuda=False):
     env = python.parents[1]
     venv.create(env, with_pip=find_spec("ensurepip") is not None)
-    local_tools.seed_pip(root, python)
-    pip = [str(python), "-m", "pip", "install", "--timeout", "120"]
     # Match torch, torchaudio and torchvision. Avoid the large NVIDIA wheels on CPU hosts.
     flavor = "cu128" if cuda else ("cpu" if sys.platform != "darwin" else None)
     suffix = f"+{flavor}" if flavor else ""
@@ -48,17 +47,12 @@ def install_package(root, python, *, cuda=False):
     with tempfile.TemporaryDirectory(dir=env.parent) as tmp:
         archive = Path(tmp) / "uvr6.zip"
         local_tools.fetch(SPEC["source"], Path(tmp)).rename(archive)
-        subprocess.run(
-            [
-                *pip,
-                *index,
-                f"torch==2.11.0{suffix}",
-                f"torchaudio==2.11.0{suffix}",
-                f"torchvision==0.26.0{suffix}",
-            ],
-            check=True,
+        python_packages.install(
+            root, python, *index,
+            f"torch==2.11.0{suffix}", f"torchaudio==2.11.0{suffix}",
+            f"torchvision==0.26.0{suffix}", phase="torch",
         )
-        subprocess.run([*pip, str(archive), runtime], check=True)
+        python_packages.install(root, python, str(archive), runtime, phase="uvr_runtime")
 
 
 def gpu_target_supported():
@@ -105,6 +99,7 @@ def ensure(root, *, gpu=False, standard=False):
         os.environ["UVR_PYTHON"] = str(python)
         local_tools.configure_uvr(root)
         ensure_model(Path(os.environ["UVR_MODELS_DIR"]) / "MDX_Net_Models")
+    report("check")
     result = subprocess.run([*command(), "list-models"], capture_output=True, timeout=120)
     if result.returncode:
         raise ValueError(result.stderr.decode(errors="replace")[-500:] or "UVR list-models failed")

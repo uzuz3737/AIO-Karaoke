@@ -10,8 +10,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
+
+from .install_progress import report
 
 LOCK = json.loads(Path(__file__).with_name("tools.lock.json").read_text(encoding="utf-8"))
 WINDOWS = os.name == "nt"
@@ -84,9 +87,20 @@ def fetch(record, directory):
     print("Downloading", path.name, flush=True)
     digest = hashlib.sha256()
     with urllib.request.urlopen(url, timeout=90) as response, path.open("wb") as out:
+        length = getattr(response, "headers", {}).get("Content-Length", "")
+        total = int(length) if length.isdecimal() and int(length) > 0 else None
+        received = 0
+        updated = 0.0
+        report("download", asset=path.name, downloaded=received, total=total)
         while chunk := response.read(1024 * 1024):
             digest.update(chunk)
             out.write(chunk)
+            received += len(chunk)
+            now = time.monotonic()
+            if now - updated >= 0.35:
+                report("download", asset=path.name, downloaded=received, total=total)
+                updated = now
+    report("verify", asset=path.name, downloaded=received, total=total)
     if digest.hexdigest() != record["sha256"]:
         raise ValueError(f"Checksum mismatch for {path.name}. Download discarded.")
     return path
@@ -157,7 +171,10 @@ def install_group(root, names, destination):
             bins = staged = work / "media"
             staged.mkdir()
             for name in names:
-                extract_media(fetch(spec[name], work), name, staged)
+                archive = fetch(spec[name], work)
+                report("extract", asset=archive.name)
+                extract_media(archive, name, staged)
+        report("check")
         original = os.environ["PATH"]
         try:
             os.environ["PATH"] = str(bins) + os.pathsep + original

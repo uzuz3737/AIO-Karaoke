@@ -1,4 +1,7 @@
 import asyncio
+import json
+from pathlib import Path
+from threading import Event
 import time
 
 from fastapi.testclient import TestClient
@@ -10,6 +13,7 @@ from app.services import components
 def test_onboarding_and_component_operations(tmp_path, monkeypatch):
     installed = set()
     calls = []
+    allow_completion = Event()
     monkeypatch.setattr(components, "STORAGE_DIR", tmp_path / "storage")
     monkeypatch.setattr(components, "ROOT_DIR", tmp_path)
 
@@ -17,7 +21,8 @@ def test_onboarding_and_component_operations(tmp_path, monkeypatch):
         returncode = None
 
         async def wait(self):
-            await asyncio.sleep(0.18)
+            while not allow_completion.is_set():
+                await asyncio.sleep(.01)
             if self.returncode is None:
                 action, name = calls[-1][-2:]
                 if action == "install":
@@ -30,6 +35,11 @@ def test_onboarding_and_component_operations(tmp_path, monkeypatch):
     async def spawn(*args, **kwargs):
         assert kwargs["cwd"] == tmp_path
         calls.append(args)
+        if args[-2:] == ("install", "media"):
+            progress = Path(kwargs["env"]["KARAOKE_COMPONENT_PROGRESS"])
+            progress.write_text(json.dumps({
+                "phase": "download", "asset": "fixture.tar.gz", "downloaded": 8, "total": 32,
+            }), encoding="utf-8")
         return Process()
 
     def rows():
@@ -62,6 +72,16 @@ def test_onboarding_and_component_operations(tmp_path, monkeypatch):
         assert client.post(route, json=payload).status_code == 202
         assert client.post("/api/jobs", json={}).status_code == 409
         assert client.put("/api/components/setup").status_code == 409
+        for _ in range(100):
+            operation = client.get("/api/components").json()["operation"]
+            if "progress" in operation:
+                break
+            time.sleep(.01)
+        allow_completion.set()
+        assert operation["progress"] == {
+            "phase": "download", "asset": "fixture.tar.gz", "downloaded": 8, "total": 32,
+        }
+        assert operation["current"] == "media" and operation["elapsed_seconds"] >= 0
         assert until_complete(client)["completed"] == ["media", "asr"]
         assert client.put("/api/components/setup").json() == {"initialized": True}
         assert client.get("/api/components").json()["initialized"]
@@ -76,8 +96,6 @@ def test_onboarding_and_component_operations(tmp_path, monkeypatch):
 
 
 def test_removing_managed_asr_keeps_cached_models(tmp_path, monkeypatch):
-    from pathlib import Path
-
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
     from scripts.component_setup import asr_python, manage
 
