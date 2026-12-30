@@ -113,7 +113,7 @@ For a GPU build or an existing model library, configure `UVR_CLI` or `UVR_PYTHON
 
 Settings changes apply to the next separation. Existing valid stems are reused. The native worker keeps its model until settings change, the worker is cancelled, or it has been idle for five minutes. UVR launches a process per song. Two jobs can prepare media concurrently with one shared inference slot. Set `KARAOKE_PIPELINE_SLOTS=1` before launching for sequential processing.
 
-Open **Settings → Models** to browse the catalog bundled with the project-managed UVR release. Search by name or filter by architecture and Karaoke compatibility. Classic MDX ONNX and VR PTH models with a vocals/instrumental pair can be installed locally. The installer checks UVR’s model metadata before making the file available. HQ 4 and HQ 5 also have pinned SHA-256 checksums. Select an installed model to save it for future separations. Entries requiring other networks, extra setup, or a publisher login can be browsed in the same tab.
+Open **Settings → Models** to browse the catalog bundled with the project-managed UVR release. Install public models and their configuration files directly into the local UVR model folders. Entries behind a publisher login link to the publisher. Download and import those files through UVR. Classic MDX, VR, compatible RoFormer and Demucs models can be selected for the next karaoke separation. UVR's model metadata and configuration determine whether an installed model produces a vocals/instrumental pair. Demucs runs with Vocals selected and exports the accompaniment as the second stem. Use specialty models in UVR desktop with `UVR_MODELS_DIR` pointing to the project’s `models/uvr6` folder. HQ 4 and HQ 5 use pinned SHA-256 checksums.
 
 ## Run a session
 

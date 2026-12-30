@@ -59,6 +59,8 @@ class UVR:
             "--output",
             str(output),
         ]
+        if method == "demucs":
+            args.extend(("--set", "demucs_stems=Vocals"))
         if device == "cpu":
             args.append("--cpu")
         if progress:

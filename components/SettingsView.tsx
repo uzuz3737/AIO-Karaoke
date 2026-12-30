@@ -309,6 +309,7 @@ export default function SettingsView({
                   >
                     <option value="mdx">MDX</option>
                     <option value="vr">VR</option>
+                    <option value="demucs">Demucs</option>
                   </select>
                   <p className="panel-subtitle">
                     {data.info.uvr6 === "not-installed"

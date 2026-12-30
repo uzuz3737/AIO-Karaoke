@@ -59,7 +59,7 @@ def upstream(key: str | None = None) -> dict:
     args = [str(managed_python()), str(ROOT_DIR / "scripts/uvr_catalog.py")]
     if key is not None:
         args.append(key)
-    return json.loads(subprocess.check_output(args, timeout=600 if key else 20))
+    return json.loads(subprocess.check_output(args, timeout=3600 if key else 20))
 
 
 def catalog(items: list[dict] | None = None) -> dict:

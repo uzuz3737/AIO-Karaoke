@@ -66,7 +66,7 @@ def load_settings() -> dict[str, str]:
 
 
 def validate_settings(model_name, device, engine="uvr6", method="mdx"):
-    if engine not in ("native", "uvr6") or method not in ("mdx", "vr"):
+    if engine not in ("native", "uvr6") or method not in ("mdx", "vr", "demucs"):
         raise ValueError("Unknown separation engine or method")
     if engine == "uvr6":
         if (

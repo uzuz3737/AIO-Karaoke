@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { requestJson } from "../lib/api";
 
+type UvrMethod = "mdx" | "vr" | "demucs";
+
 type Model = {
   id: string;
   name: string;
@@ -8,7 +10,10 @@ type Model = {
   architecture: string;
   purpose: string;
   filename: string;
-  method: "mdx" | "vr" | null;
+  method: UvrMethod | null;
+  network?: string;
+  publisher?: string | null;
+  download_size?: number | null;
   model_name: string | null;
   alias?: string | null;
 };
@@ -19,8 +24,8 @@ const labels: Record<string, string> = {
   verified: "Verified",
   installed: "Installed",
   missing: "Available",
-  manual: "Manual download",
-  unsupported: "Use in UVR",
+  manual: "Publisher download required",
+  "installed for UVR": "Installed for UVR desktop",
   "needs setup": "Needs UVR setup",
   "checksum mismatch": "Checksum mismatch",
 };
@@ -30,7 +35,7 @@ export default function Models({
   active,
   method,
 }: {
-  choose: (name: string, method: "mdx" | "vr") => Promise<void>;
+  choose: (name: string, method: UvrMethod) => Promise<void>;
   active: string;
   method: string;
 }) {
@@ -82,7 +87,7 @@ export default function Models({
     (model) =>
       (!architecture || architecture === model.architecture) &&
       (!compatible || (model.method && model.state !== "manual")) &&
-      [model.name, model.filename, model.architecture, model.purpose]
+      [model.name, model.filename, model.architecture, model.network, model.purpose]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -94,8 +99,8 @@ export default function Models({
         <div>
           <h2>UVR 6 model catalog</h2>
           <p className="panel-subtitle">
-            Install classic MDX and VR models that separate vocals and instrumental. Selecting a
-            model saves it for the next separation.
+            Install public UVR models here. Models with a Select button can be used for the next
+            karaoke separation. Use specialty models in UVR desktop.
           </p>
         </div>
         <button
@@ -158,18 +163,36 @@ export default function Models({
             const selected =
               method === model.method && (active === model.model_name || active === model.alias);
             const canSelect = !!model.model_name;
-            const canInstall = model.state === "missing" && !!model.method;
+            const canInstall = model.state === "missing";
             return (
               <div className="model" key={model.id}>
                 <div>
                   <strong>{model.name}</strong>
                   <small>
-                    {[model.architecture, model.purpose, labels[model.state]]
+                    {[
+                      model.network && model.network !== model.architecture
+                        ? model.network
+                        : model.architecture,
+                      model.purpose,
+                      labels[model.state],
+                      canInstall && model.download_size
+                        ? Math.round(model.download_size / 1024 ** 2) + " MiB"
+                        : "",
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </small>
                 </div>
-                {selected ? (
+                {model.state === "manual" && model.publisher ? (
+                  <a
+                    className="btn btn-secondary"
+                    href={model.publisher}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open publisher
+                  </a>
+                ) : selected ? (
                   <span className="pill pill-lime">Selected</span>
                 ) : (
                   data.managed &&
