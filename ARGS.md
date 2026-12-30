@@ -7,13 +7,13 @@ Run the launcher from the `AIO-Karaoke` folder. For cloning and first-time insta
 **Linux and macOS**
 
 ```text
-python3 karaoke.py [command] [--local-tools] [--fix] [--media] [--uvr] [--uvr-gpu] [--ml] [--asr] [--host HOST] [--port PORT] [--open]
+python3 karaoke.py [command] [--update] [--local-tools] [--fix] [--media] [--uvr] [--uvr-gpu] [--ml] [--asr] [--host HOST] [--port PORT] [--open]
 ```
 
 **Windows PowerShell**
 
 ```text
-py -3.12 karaoke.py [command] [--local-tools] [--fix] [--media] [--uvr] [--uvr-gpu] [--ml] [--asr] [--host HOST] [--port PORT] [--open]
+py -3.12 karaoke.py [command] [--update] [--local-tools] [--fix] [--media] [--uvr] [--uvr-gpu] [--ml] [--asr] [--host HOST] [--port PORT] [--open]
 ```
 
 Brackets mark optional arguments. Choose one command. Omitting the command runs `start`.
@@ -22,8 +22,9 @@ Brackets mark optional arguments. Choose one command. Omitting the command runs 
 
 | Command | What it does | Applicable flags |
 | --- | --- | --- |
-| `setup` | Installs the core service and frontend, then starts the studio. Choose optional components in the browser. | `--local-tools`, `--media`, `--uvr`, `--uvr-gpu`, `--ml`, `--asr`, `--host HOST`, `--port PORT`, `--open` |
+| `setup` | Fast-forwards from the configured Git upstream, refreshes the core service and frontend, and starts the studio. | `--local-tools`, `--media`, `--uvr`, `--uvr-gpu`, `--ml`, `--asr`, `--host HOST`, `--port PORT`, `--open` |
 | `install` | Installs the core service and frontend. Exits after the build. | `--local-tools`, `--media`, `--uvr`, `--uvr-gpu`, `--ml`, `--asr` |
+| `launch` | Starts the studio if installed. Otherwise it runs `setup`. The `run-webui` scripts use this command. | `--update`, `--host HOST`, `--port PORT`, `--open`, plus setup flags when setup runs |
 | `doctor` | Reports tool locations, Python environment and interface availability, and free disk space. | `--fix`, optionally with `--local-tools` |
 | `start` | Starts the installed studio using the existing environment and interface. | `--host HOST`, `--port PORT`, `--open` |
 
@@ -34,6 +35,7 @@ Brackets mark optional arguments. Choose one command. Omitting the command runs 
 | `-h`, `--help` | Off | Prints launcher help and exits. |
 | `--local-tools` | Off | Use project copies for the tools this command installs, even if system copies exist. |
 | `--fix` | Off | With `doctor`, install missing or broken tool pairs in `runtime/`. Skips the UI build and Python dependency installation. |
+| `--update` | Off | With `launch` or either `run-webui` script, run `setup` before opening the installed studio. |
 | `--media` | Off | Install FFmpeg and FFprobe during setup or install. |
 | `--uvr` | Off | Install FFmpeg, standard UVR 6 and Inst HQ 5 during setup or install. |
 | `--no-uvr` | Off | Legacy compatibility flag. Setup skips UVR by default. |
@@ -52,6 +54,8 @@ Each row is a separate task. Use the column for your system.
 
 | Task | Linux and macOS | Windows PowerShell |
 | --- | --- | --- |
+| Open the studio with automatic first-time setup | `./run-webui.sh` | `.\run-webui.bat` |
+| Pull updates, rebuild and open the studio | `./run-webui.sh --update` | `.\run-webui.bat --update` |
 | Repair missing tools | `python3 karaoke.py doctor --fix` | `py -3.12 karaoke.py doctor --fix` |
 | Install all four tools locally | `python3 karaoke.py doctor --fix --local-tools` | `py -3.12 karaoke.py doctor --fix --local-tools` |
 | Install and launch with local tools | `python3 karaoke.py setup --local-tools --open` | `py -3.12 karaoke.py setup --local-tools --open` |

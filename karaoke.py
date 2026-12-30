@@ -19,10 +19,43 @@ ROOT = Path(__file__).resolve().parent
 ENV = ROOT / ".venv"
 PYTHON = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 UI = ROOT / "out/index.html"
+UPDATE_DONE = "KARAOKE_SETUP_PULL_DONE"
 
 
 def run(*args, **kwargs):
     subprocess.run(args, cwd=ROOT, check=True, **kwargs)
+
+
+def update_source() -> bool:
+    """Pull the current branch's upstream and report whether the source changed."""
+    git = shutil.which("git")
+    if not git or not (ROOT / ".git").exists():
+        print("Skipping the Git update. This folder needs Git and a repository checkout.", flush=True)
+        return False
+
+    def inspect(*args, check=True):
+        return subprocess.run([git, *args], cwd=ROOT, check=check, capture_output=True, text=True)
+
+    if inspect("rev-parse", "--verify", "--quiet", "@{upstream}", check=False).returncode:
+        print("Skipping the Git update. This branch has no configured upstream.", flush=True)
+        return False
+    if inspect("status", "--porcelain", "--untracked-files=no").stdout.strip():
+        print("Skipping the Git update because this checkout has local edits.", flush=True)
+        return False
+
+    before = inspect("rev-parse", "HEAD").stdout.strip()
+    print("Checking Git for updates…", flush=True)
+    run(git, "pull", "--ff-only", "--no-rebase", "--no-autostash")
+    return inspect("rev-parse", "HEAD").stdout.strip() != before
+
+
+def resume_setup():
+    print("Continuing setup with the updated launcher…", flush=True)
+    command = [sys.executable, str(ROOT / "karaoke.py"), *sys.argv[1:]]
+    env = {**os.environ, UPDATE_DONE: "1"}
+    if os.name != "nt":
+        os.execve(sys.executable, command, env)
+    return subprocess.call(command, cwd=ROOT, env=env)
 
 
 def doctor():
@@ -67,10 +100,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("setup", "install", "start", "doctor"),
+        choices=("setup", "install", "launch", "start", "doctor"),
         nargs="?",
         default="start",
-        help="setup installs, checks and starts the studio. Use start for later launches.",
+        help="setup pulls updates, rebuilds and starts the studio. launch runs setup if needed.",
     )
     parser.add_argument(
         "--ml", action="store_true", help="Install native MelBand with setup or install"
@@ -94,6 +127,7 @@ def main():
     )
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--open", action="store_true", help="Open the studio in the local browser")
+    parser.add_argument("--update", action="store_true", help="Run setup when using the launch command")
     parser.add_argument("--fix", action="store_true", help="Install missing tools with doctor")
     parser.add_argument(
         "--local-tools",
@@ -101,6 +135,10 @@ def main():
         help="Install project copies even when system tools are available",
     )
     args = parser.parse_args()
+    if args.update and args.command != "launch":
+        parser.error("Use --update with launch, or run setup to update.")
+    if args.command == "launch":
+        args.command = "setup" if args.update or not (PYTHON.is_file() and UI.is_file()) else "start"
     if args.host is not None and args.command not in ("start", "setup"):
         parser.error("Use --host with start or setup.")
     args.host = args.host or "127.0.0.1"
@@ -122,6 +160,13 @@ def main():
     if args.local_tools and not (installing or args.fix):
         parser.error("Use --local-tools with setup, install or doctor --fix.")
     os.chdir(ROOT)
+    if args.command == "setup" and not os.environ.pop(UPDATE_DONE, None):
+        try:
+            changed = update_source()
+        except (OSError, subprocess.CalledProcessError):
+            parser.error("Git update failed. Check the Git output above, or run install to build this checkout.")
+        if changed:
+            return resume_setup()
     local_tools.configure(ROOT)
     if installing and args.ml and not shutil.which("git"):
         parser.error("Native MelBand needs Git on PATH. Install Git or omit --ml.")
@@ -160,7 +205,8 @@ def main():
             except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                 parser.error(f"Could not install pip into .venv: {exc}")
         requirements = "requirements-ml.txt" if args.ml else "requirements.txt"
-        python_packages.install(ROOT, PYTHON, "-r", ROOT / "backend" / requirements)
+        upgrade = ("--upgrade",) if args.command == "setup" else ()
+        python_packages.install(ROOT, PYTHON, *upgrade, "-r", ROOT / "backend" / requirements)
         if args.asr:
             try:
                 component_setup.install_asr(ROOT)

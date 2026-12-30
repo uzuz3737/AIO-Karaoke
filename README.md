@@ -17,21 +17,25 @@ git clone https://github.com/uzuz3737/AIO-Karaoke.git
 cd AIO-Karaoke
 ```
 
-### 2. Start first setup
+### 2. Open the studio
 
 **Linux and macOS**
 
 ```bash
-python3 karaoke.py setup --open
+./run-webui.sh
 ```
 
 **Windows PowerShell**
 
 ```powershell
-py -3.12 karaoke.py setup --open
+.\run-webui.bat
 ```
 
-On a headless server, omit `--open` and use the address printed by the launcher. For later launches, use `python3 karaoke.py start` or `py -3.12 karaoke.py start`. Keep the terminal open while the studio is running.
+On Windows you can also double-click `run-webui.bat`. Both launchers detect Python, run setup on first use, and open the studio in the browser. Keep the terminal open while the studio is running.
+
+To update an existing installation, run `./run-webui.sh --update` or `.\run-webui.bat --update`. Setup fast-forwards the current Git branch from its upstream, updates the core Python packages, and rebuilds the frontend. It skips the pull when the checkout has local edits or no upstream. Stop the running server before updating.
+
+On a headless server, start setup with `python3 karaoke.py setup` and open the printed address from a browser. For later launches, use `python3 karaoke.py start` or `py -3.12 karaoke.py start`.
 
 ### 3. Choose components in the browser
 
