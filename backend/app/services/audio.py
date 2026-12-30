@@ -25,7 +25,7 @@ class AudioService:
     async def probe(self, path: Path) -> AudioInfo:
         ffprobe = shutil.which("ffprobe")
         if not ffprobe:
-            raise AudioError("ffprobe is not available; install FFmpeg and ensure it is on PATH")
+            raise AudioError("ffprobe is not available. Install FFmpeg in Settings → Components.")
         if not path.is_file() or path.stat().st_size == 0:
             raise AudioError(f"Audio file is missing or empty: {path}")
         process = await asyncio.create_subprocess_exec(
@@ -101,7 +101,7 @@ class AudioService:
     ) -> AudioInfo:
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
-            raise AudioError("FFmpeg is not available; install FFmpeg and ensure it is on PATH")
+            raise AudioError("FFmpeg is not available. Install it in Settings → Components.")
         if not input_path.is_file():
             raise AudioError(f"Source audio is missing: {input_path}")
         if output_path.exists():

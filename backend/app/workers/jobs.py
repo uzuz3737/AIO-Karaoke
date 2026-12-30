@@ -50,6 +50,10 @@ class JobManager:
         self._queued_jobs.add(job_id)
         await self._queue.put(job_id)
 
+    @property
+    def processing(self) -> bool:
+        return bool(self._active_jobs or self._queued_jobs)
+
     def has_active_recording(self, recording_id: int) -> bool:
         return recording_id in self._preparing.values()
 

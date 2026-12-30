@@ -221,6 +221,8 @@ async def process_recording(
     request: Request,
     db: Session = Depends(get_db),
 ) -> ProcessingJob:
+    if request.app.state.components.busy:
+        raise HTTPException(409, "Wait for component maintenance to finish.")
     recording = db.get(Recording, recording_id)
     if recording is None:
         raise HTTPException(status_code=404, detail="Recording not found")

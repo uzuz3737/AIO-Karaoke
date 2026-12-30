@@ -1,4 +1,3 @@
-from importlib.util import find_spec
 from typing import Literal
 
 import httpx
@@ -10,6 +9,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import ProcessingJob, Recording
 from ..schemas import JobRead
+from ..services.asr import asr_interpreter
 from ..services.lyrics import (
     MAX_OFFSET, MAX_TEXT, LyricsMatch, LyricsTrack, parse_timed_text,
     read_track, save_track, search_lyrics, to_webvtt, track_rows,
@@ -129,6 +129,8 @@ def export_subtitles(recording_id: int, db: Session = Depends(get_db)):
 async def queue_transcription(
     recording_id: int, payload: TranscribeRequest, request: Request, db: Session = Depends(get_db),
 ):
+    if request.app.state.components.busy:
+        raise HTTPException(409, "Wait for component maintenance to finish.")
     recording = recording_or_404(recording_id, db)
     if not recording.vocals_path:
         raise HTTPException(409, "Separate the track before transcribing its vocals.")
@@ -137,8 +139,8 @@ async def queue_transcription(
         raise HTTPException(409, "This recording already has an active job.")
     if track_rows(db, recording_id) and not payload.replace:
         raise HTTPException(409, "Confirm that transcription can replace the saved lyrics.")
-    if find_spec("faster_whisper") is None:
-        raise HTTPException(503, "Install ASR with python karaoke.py install --asr and restart.")
+    if asr_interpreter() is None:
+        raise HTTPException(503, "Install the transcription engine in Settings → Components.")
     job = ProcessingJob(
         recording_id=recording_id, kind="transcription", asr_language=payload.language,
         replace_lyrics=payload.replace,

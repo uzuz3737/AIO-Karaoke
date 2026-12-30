@@ -34,3 +34,5 @@ storage/playback.json
 storage/.*.tmp
 
 /generated_images/
+
+/storage/setup.json

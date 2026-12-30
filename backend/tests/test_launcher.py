@@ -22,6 +22,8 @@ def launcher(monkeypatch, tmp_path):
     monkeypatch.setattr(karaoke.shutil, "which", lambda name: name)
     monkeypatch.setattr(karaoke.local_tools, "configure", Mock())
     monkeypatch.setattr(karaoke.local_tools, "ensure_tools", Mock(return_value="npm"))
+    monkeypatch.setattr(karaoke.local_tools, "ensure_node", Mock(return_value="npm"))
+    monkeypatch.setattr(karaoke.local_tools, "ensure_media", Mock())
     monkeypatch.setattr(karaoke.local_tools, "seed_pip", Mock())
     monkeypatch.setattr(karaoke.uvr_install, "ensure", Mock())
     monkeypatch.setattr(karaoke.venv, "create", Mock())
@@ -38,7 +40,7 @@ def test_setup_builds_and_launches(launcher, monkeypatch):
     assert pip.args[-1].name == "requirements-ml.txt"
     assert ci.args[:2] == ("npm", "ci")
     assert build.args == ("npm", "run", "build")
-    launcher.uvr_install.ensure.assert_called_once_with(launcher.ROOT, gpu=False)
+    launcher.uvr_install.ensure.assert_not_called()
     launcher.doctor.assert_called_once()
     args = launcher.start.call_args.args[0]
     assert args.host == "127.0.0.1" and args.port == 8100 and args.open
@@ -48,6 +50,9 @@ def test_install_does_not_launch(launcher, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["karaoke.py", "install"])
     launcher.main()
     assert launcher.run.call_args_list[0].args[-1].name == "requirements.txt"
+    launcher.local_tools.ensure_node.assert_called_once_with(launcher.ROOT, local=False)
+    launcher.local_tools.ensure_media.assert_not_called()
+    launcher.uvr_install.ensure.assert_not_called()
     launcher.start.assert_not_called()
 
 
@@ -79,7 +84,7 @@ def test_normal_commands_never_download_tools(launcher, monkeypatch, command):
 
 def test_bad_download_stops_before_build(launcher, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["karaoke.py", "setup"])
-    launcher.local_tools.ensure_tools.side_effect = ValueError("damaged archive")
+    launcher.local_tools.ensure_node.side_effect = ValueError("damaged archive")
     with pytest.raises(SystemExit):
         launcher.main()
     launcher.run.assert_not_called()

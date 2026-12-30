@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { formatCompactVersion } from "../lib/format";
 import type { SettingsData } from "../types";
 import Models from "./Models";
+import ComponentsSetup from "./ComponentsSetup";
 import type { Playback } from "../hooks/usePlayback";
 import ConfirmButton from "./ConfirmButton";
 import { AlertIcon, CheckIcon, CpuIcon, RefreshIcon } from "./Icons";
@@ -178,7 +179,7 @@ export default function SettingsView({
   return (
     <div className="view-stack">
       <div className="tabs">
-        {["Separation", "Models", "Playback", "Storage", "System"].map((t) => (
+        {["Separation", "Components", "Models", "Playback", "Storage", "System"].map((t) => (
           <button
             key={t}
             aria-pressed={tab === t}
@@ -192,6 +193,14 @@ export default function SettingsView({
           </button>
         ))}
       </div>
+      {tab === "Components" && (
+        <ComponentsSetup
+          onChange={() => {
+            void load();
+            void onRefreshDashboard();
+          }}
+        />
+      )}
       {tab === "Playback" && (
         <section className="panel">
           <h2>Playback</h2>
@@ -314,7 +323,7 @@ export default function SettingsView({
                   </select>
                   <p className="panel-subtitle">
                     {data.info.uvr6 === "not-installed"
-                      ? "Run karaoke.py install to set up UVR 6."
+                      ? "Open Components to install UVR 6."
                       : "Open Models to verify or install project-managed UVR weights."}
                   </p>
                 </>
@@ -343,10 +352,7 @@ export default function SettingsView({
                         driver.
                       </>
                     ) : (
-                      <>
-                        . For NVIDIA CUDA, run <code>python karaoke.py install --uvr-gpu</code> on
-                        the server and restart.
-                      </>
+                      <>. For NVIDIA CUDA, install UVR 6 for NVIDIA under Components.</>
                     ))}
                 </p>
               )}

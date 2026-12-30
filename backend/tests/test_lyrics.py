@@ -54,7 +54,7 @@ def test_save_search_adjust_and_export_lyrics(monkeypatch):
 
 
 def test_transcription_jobs_publish_only_on_success(monkeypatch):
-    monkeypatch.setattr(lyrics_api, "find_spec", lambda _: object())
+    monkeypatch.setattr(lyrics_api, "asr_interpreter", lambda: "fixture-python")
     with TestClient(app) as client:
         recording = client.post("/api/recordings", json={
             "title": "Spoken fixture", "source_url": "https://youtu.be/lyricsASR01",

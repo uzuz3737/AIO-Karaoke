@@ -16,6 +16,8 @@ router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 async def create_job(
     payload: JobCreate, request: Request, db: Session = Depends(get_db)
 ) -> ProcessingJob:
+    if request.app.state.components.busy:
+        raise HTTPException(409, "Wait for component maintenance to finish.")
     manager: JobManager = request.app.state.job_manager
     if payload.recording_id is not None:
         if db.get(Recording, payload.recording_id) is None:
@@ -73,6 +75,8 @@ async def cancel_job(job_id: int, request: Request) -> JobRead:
 
 @router.post("/{job_id}/retry", response_model=JobRead)
 async def retry_job(job_id: int, request: Request) -> JobRead:
+    if request.app.state.components.busy:
+        raise HTTPException(409, "Wait for component maintenance to finish.")
     manager: JobManager = request.app.state.job_manager
     try:
         job = await manager.retry(job_id)

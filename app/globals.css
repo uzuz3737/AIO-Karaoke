@@ -2783,3 +2783,53 @@ details {
   align-items: start;
   gap: 8px;
 }
+
+.component-content {
+  display: grid;
+  gap: 14px;
+}
+.component-list {
+  display: grid;
+  gap: 8px;
+}
+.component-card {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-input);
+}
+.component-card p {
+  margin: 2px 0;
+  font-size: 12px;
+}
+.component-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.component-card input {
+  width: 18px;
+  height: 18px;
+}
+.component-actions,
+.component-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 520px) {
+  .component-actions {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+  }
+}

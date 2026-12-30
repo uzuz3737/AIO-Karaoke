@@ -116,7 +116,7 @@ export default function Models({
         <p role="status">
           {data.managed
             ? "The bundled catalog could not be loaded."
-            : "Run karaoke.py install to set up the project-managed UVR 6 catalog."}
+            : "Install UVR 6 under Settings → Components to browse the catalog."}
         </p>
       )}
       {error && (

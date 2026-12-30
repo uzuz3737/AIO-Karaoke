@@ -369,9 +369,7 @@ export default function LyricsEditor({
           >
             Queue transcription
           </button>
-          <small>
-            Install the optional engine with <code>python karaoke.py install --asr</code>.
-          </small>
+          <small>Install lyric transcription in Settings → Components.</small>
         </form>
       )}
       {status && <p role="status">{status}</p>}

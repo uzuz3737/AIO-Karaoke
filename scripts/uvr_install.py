@@ -71,21 +71,23 @@ def cli_installed(python):
     ).returncode == 0
 
 
-def ensure(root, *, gpu=False):
+def ensure(root, *, gpu=False, standard=False):
     local_tools.configure_uvr(root)
     active = os.getenv("UVR_PYTHON")
     external = (
         active and active not in [str(path) for path in local_tools.managed_interpreters(root)]
     ) or (not active and (os.getenv("UVR_CLI") or shutil.which("UVR_CLI")))
-    if gpu and external:
+    if (gpu or standard) and external:
         raise ValueError("An external UVR is configured. Use its GPU setup or clear the UVR override.")
     if gpu and not gpu_target_supported():
         raise ValueError("--uvr-gpu needs 64-bit x86 Linux or Windows with an NVIDIA GPU.")
 
     if not external:
-        _, cuda = local_tools.managed_interpreters(root)
+        cpu, cuda = local_tools.managed_interpreters(root)
         if gpu:
             python = cuda
+        elif standard:
+            python = cpu
         else:
             python = Path(active) if active else local_tools.managed_python(root)
         is_cuda = python == cuda
@@ -98,6 +100,8 @@ def ensure(root, *, gpu=False):
                 install_package(root, python, cuda=True)
             else:
                 install_package(root, python)
+        if not active or active == os.getenv("KARAOKE_AUTO_UVR_PYTHON") or gpu or standard:
+            os.environ["KARAOKE_AUTO_UVR_PYTHON"] = str(python)
         os.environ["UVR_PYTHON"] = str(python)
         local_tools.configure_uvr(root)
         ensure_model(Path(os.environ["UVR_MODELS_DIR"]) / "MDX_Net_Models")

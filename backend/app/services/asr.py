@@ -1,5 +1,6 @@
 import asyncio
 import json
+from importlib.util import find_spec
 import os
 import sys
 import tempfile
@@ -10,6 +11,18 @@ from .lyrics import LyricsTrack
 from .storage import ROOT_DIR
 
 ASR_NAME = "faster-whisper small"
+
+
+def managed_asr_python() -> Path:
+    name = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    return ROOT_DIR / "engines/asr/.venv" / name
+
+
+def asr_interpreter() -> str | None:
+    python = managed_asr_python()
+    if python.is_file() and (python.parents[1] / ".ready").is_file():
+        return str(python)
+    return sys.executable if find_spec("faster_whisper") is not None else None
 
 
 class Transcriber:
@@ -33,6 +46,9 @@ class Transcriber:
             pass
 
     async def run(self, source: Path, language, progress, should_cancel) -> LyricsTrack:
+        python = asr_interpreter()
+        if not python:
+            raise PipelineError("Install the transcription engine in Settings → Components.")
         cache = Path(os.getenv("KARAOKE_ASR_MODELS_DIR", ROOT_DIR / "models/asr")).resolve()
         cache.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="karaoke-asr-") as folder:
@@ -40,7 +56,7 @@ class Transcriber:
             with tempfile.TemporaryFile() as log:
                 try:
                     self.process = await asyncio.create_subprocess_exec(
-                        sys.executable, str(ROOT_DIR / "backend/app/workers/asr_runner.py"),
+                        python, str(ROOT_DIR / "backend/app/workers/asr_runner.py"),
                         str(source), str(output), str(cache), language or "",
                         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=log,
                     )

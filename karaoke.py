@@ -13,7 +13,7 @@ import tarfile
 import venv
 import zipfile
 
-from scripts import local_tools, uvr_install
+from scripts import component_setup, local_tools, uvr_install
 
 ROOT = Path(__file__).resolve().parent
 ENV = ROOT / ".venv"
@@ -29,10 +29,13 @@ def doctor():
     paths = local_tools.check(("ffmpeg", "ffprobe", "node", "npm"))
     for name, path in paths.items():
         print(name, path or "missing or incompatible")
-    if not all(paths.values()):
-        print("Repair missing tools with: python karaoke.py doctor --fix")
+    if not paths["node"] or not paths["npm"]:
+        print("Repair build tools with: python karaoke.py doctor --fix")
+    if not paths["ffmpeg"] or not paths["ffprobe"]:
+        print("FFmpeg is optional. Install it in Settings → Components when you need processing.")
+    local_tools.configure_uvr(ROOT)
     uvr = uvr_install.command()
-    print("UVR 6", shutil.which(uvr[0]) or "missing, run karaoke.py install")
+    print("UVR 6", shutil.which(uvr[0]) or "missing, open Settings → Components")
     print("UVR compute", uvr_install.device_info())
     if models := os.getenv("UVR_MODELS_DIR"):
         print("UVR models", models)
@@ -81,8 +84,10 @@ def main():
         help="Bind address (default 127.0.0.1). Use 0.0.0.0 for all IPv4 interfaces on a trusted network.",
     )
     parser.add_argument(
-        "--no-uvr", action="store_true", help="Skip the default UVR 6 and model installation"
+        "--no-uvr", action="store_true", help="Skip optional UVR installation (legacy compatibility flag)"
     )
+    parser.add_argument("--uvr", action="store_true", help="Also install UVR 6 and FFmpeg")
+    parser.add_argument("--media", action="store_true", help="Also install FFmpeg and FFprobe")
     parser.add_argument(
         "--uvr-gpu", action="store_true",
         help="Install the project-local UVR NVIDIA CUDA runtime on x64 Linux or Windows",
@@ -108,8 +113,10 @@ def main():
         parser.error("Use --asr with setup or install.")
     if args.no_uvr and not installing:
         parser.error("Use --no-uvr with setup or install.")
-    if args.uvr_gpu and (not installing or args.no_uvr):
-        parser.error("Use --uvr-gpu with setup or install without --no-uvr.")
+    if (args.uvr or args.uvr_gpu or args.media) and not installing:
+        parser.error("Use --uvr, --uvr-gpu or --media with setup or install.")
+    if args.no_uvr and (args.uvr or args.uvr_gpu):
+        parser.error("--no-uvr cannot be used with --uvr or --uvr-gpu.")
     if args.uvr_gpu and not uvr_install.gpu_target_supported():
         parser.error("--uvr-gpu is for NVIDIA CUDA on x64 Linux and Windows.")
     if args.local_tools and not (installing or args.fix):
@@ -120,7 +127,12 @@ def main():
         parser.error("Native MelBand needs Git on PATH. Install Git or omit --ml.")
     if installing or args.fix:
         try:
-            npm = local_tools.ensure_tools(ROOT, local=args.local_tools)
+            if args.fix:
+                npm = local_tools.ensure_tools(ROOT, local=args.local_tools)
+            else:
+                npm = local_tools.ensure_node(ROOT, local=args.local_tools)
+                if args.media or args.uvr or args.uvr_gpu or args.ml:
+                    local_tools.ensure_media(ROOT, local=args.local_tools)
         except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as exc:
             parser.error(
                 f"Local tools installation failed: {exc}. Check connectivity and disk space, "
@@ -130,12 +142,12 @@ def main():
         doctor()
         return
     if installing:
-        if not args.no_uvr:
+        if args.uvr or args.uvr_gpu:
             try:
                 uvr_install.ensure(ROOT, gpu=args.uvr_gpu)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 parser.error(
-                    f"UVR 6 setup failed: {exc}. Retry install or use --no-uvr for playback only."
+                    f"UVR 6 setup failed: {exc}. Retry or run setup without an optional UVR flag."
                 )
         if not npm:
             parser.error("Install Node.js 22+ with npm to build the user interface.")
@@ -150,7 +162,10 @@ def main():
         requirements = "requirements-ml.txt" if args.ml else "requirements.txt"
         run(PYTHON, "-m", "pip", "install", "-r", ROOT / "backend" / requirements)
         if args.asr:
-            run(PYTHON, "-m", "pip", "install", "-r", ROOT / "backend/requirements-asr.txt")
+            try:
+                component_setup.install_asr(ROOT)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                parser.error(f"ASR setup failed: {exc}. Retry from Settings → Components.")
         run(npm, "ci", "--no-fund", "--no-audit")
         run(npm, "run", "build", env={**os.environ, "NEXT_PUBLIC_API_URL": ""})
         if args.command == "install":
@@ -164,7 +179,7 @@ def main():
 
 def start(args):
     if not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe")):
-        print("Processing requires ffmpeg and ffprobe on PATH or in runtime/bin.")
+        print("Install FFmpeg for processing from first setup or Settings → Components.")
     env = {**os.environ, "KARAOKE_BIND_HOST": args.host}
     browser_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(args.host, args.host)
     if ":" in browser_host:

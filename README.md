@@ -6,72 +6,42 @@ A local karaoke studio for Linux, Windows and macOS. FastAPI serves the exported
 
 Start with Git access to the private repository and Python 3.12 or an updated Python 3.11 with the standard `venv` module. The launcher can bootstrap pip inside `.venv` when Python lacks `ensurepip`.
 
-The installer downloads missing Node.js, npm, FFmpeg and FFprobe into the project. It checks each archive against [tools.lock.json](scripts/tools.lock.json) before unpacking it. No administrator access or permanent PATH change is needed.
-
-Start in the folder where you want to keep the project. Run one line at a time and wait for each command to succeed. Sign in to GitHub if Git prompts you. Installation needs internet access to download dependencies and build the interface.
+Setup installs the core Python service and builds the frontend with Node.js. It downloads Node.js and npm into the project when a compatible installation is unavailable. No administrator access or permanent PATH change is needed.
 
 ### 1. Clone the repository
 
-Use the same commands on Linux, macOS and Windows PowerShell. If you already have a checkout, open its folder and skip to step 2.
+Run each command from the folder where you want to keep the project. Sign in to GitHub if Git prompts you.
 
 ```sh
 git clone https://github.com/uzuz3737/AIO-Karaoke.git
 cd AIO-Karaoke
 ```
 
-### 2. Install the application
-
-Choose the command for your system. The examples use `--local-tools` to keep all four tools in this folder. Omit the flag to reuse compatible tools already on PATH. Setup includes UVR 6 and a two-stem model by default. Allow several GB for the engine, packages and caches. Use `--no-uvr` to skip this step for playback only. Add `--ml` to install the optional MelBand engine.
+### 2. Start first setup
 
 **Linux and macOS**
 
 ```bash
-python3 karaoke.py install --local-tools
+python3 karaoke.py setup --open
 ```
 
 **Windows PowerShell**
 
 ```powershell
-py -3.12 karaoke.py install --local-tools
+py -3.12 karaoke.py setup --open
 ```
 
-### 3. Check the installation
+On a headless server, omit `--open` and use the address printed by the launcher. For later launches, use `python3 karaoke.py start` or `py -3.12 karaoke.py start`. Keep the terminal open while the studio is running.
 
-**Linux and macOS**
+### 3. Choose components in the browser
 
-```bash
-python3 karaoke.py doctor
-```
+**Set up Karaoke** opens the first time you visit the studio. Select **FFmpeg** and **UVR 6** to prepare songs. Choose **UVR 6 for NVIDIA** if your Linux or Windows server has a compatible NVIDIA GPU, or add **Lyric transcription** for local ASR. You can skip the downloads and use the library as-is.
 
-**Windows PowerShell**
+Use **Settings → Components** to install or remove managed copies later. The server keeps your library, prepared stems, lyrics and cached models. Existing system tools and externally configured engines stay available. Component changes wait for processing jobs to finish.
 
-```powershell
-py -3.12 karaoke.py doctor
-```
+For headless, scripted or legacy setups, see the optional flags in [ARGS.md](ARGS.md). Use `python3 karaoke.py doctor` to inspect the install, or `doctor --fix` to repair the local toolchain.
 
-Look for `Python environment True` and `Static UI True`. Check the UVR 6 location and the model directory. To repair just the tools, run `python3 karaoke.py doctor --fix --local-tools` or `py -3.12 karaoke.py doctor --fix --local-tools` on Windows. This leaves the application build, songs and playlists alone.
-
-### 4. Start the studio
-
-For later launches, run just this step from the project folder.
-
-**Linux and macOS**
-
-```bash
-python3 karaoke.py start --open
-```
-
-**Windows PowerShell**
-
-```powershell
-py -3.12 karaoke.py start --open
-```
-
-The studio opens at [127.0.0.1:8000](http://127.0.0.1:8000) on the computer running the command. Omit `--open` on a headless machine. Keep the terminal open while using the studio. Press Ctrl+C to stop it.
-
-**Shortcut after cloning** — `python3 karaoke.py setup --local-tools --open` combines steps 2–4. On Windows use `py -3.12 karaoke.py setup --local-tools --open`. See [ARGS.md](ARGS.md) for all commands, flags and defaults.
-
-### Trusted network access
+## Trusted network access
 
 The studio has **no login**. Anyone who can reach it can view, change or delete library entries. Use a trusted network and keep the port off the public internet.
 
@@ -91,6 +61,7 @@ From a second device, open the server’s actual address, for example `http://19
 | `runtime/<platform>/media/` | FFmpeg and FFprobe from the third-party `@seankit` packages on npm |
 | `runtime/cache/` | pip and npm download caches and default ML caches |
 | `.venv/`, `node_modules/` | Python and frontend dependencies |
+| `engines/asr/.venv/` | Isolated faster-whisper runtime |
 | `models/asr/` | Optional faster-whisper model cache |
 | `models/melband/` | Native model weights downloaded on first use |
 | `engines/uvr6/.venv/` | Standard UVR 6 Python environment |
@@ -101,23 +72,15 @@ From a second device, open the server’s actual address, for example `http://19
 
 The launcher looks in its platform folders first, then `runtime/bin`, then your system PATH. It checks that Node.js is version 22 or newer and that the tools can run. If a tool fails, it repairs its pair together. Local binaries are available to the launcher and its children. A separate terminal still uses its own PATH.
 
-Node.js and media tool downloads target x64 and ARM64 Linux, macOS and Windows. On Windows ARM64 the media tools use x64 emulation. If a build is unavailable or incompatible, place compatible tools in `runtime/bin` and run `install` without `--local-tools`. Keep explicit model path overrides if you already have weights in another location.
+Node.js and media tool downloads target x64 and ARM64 Linux, macOS and Windows. On Windows ARM64 the media tools use x64 emulation. If a build is unavailable or incompatible, place compatible tools in `runtime/bin`. Keep explicit model path overrides if you already have weights in another location.
 
 ### Separation engines
 
-**UVR 6 is the default for new libraries.** Both `install` and `setup` install the [UVR 6.0.3 CLI](https://github.com/Anjok07/ultimatevocalremovergui/releases/tag/v6.0.3) and the **UVR-MDX-NET Inst HQ 5** model. The launcher verifies the source archive and model checksums and checks that the CLI lists the model. The managed installer uses CPU PyTorch wheels on Linux and Windows and standard PyTorch wheels on macOS. It requires matching Python wheels for your platform. Linux x64 with Python 3.12 is the tested configuration. Use `--no-uvr` if the wheels are unavailable.
+**UVR 6 is the default for new libraries.** Choosing UVR 6 in first setup or Settings installs the [UVR 6.0.3 CLI](https://github.com/Anjok07/ultimatevocalremovergui/releases/tag/v6.0.3) and the **UVR-MDX-NET Inst HQ 5** model. The launcher verifies the source archive and model checksums and checks that the CLI lists the model. The managed installer uses CPU PyTorch wheels on Linux and Windows and standard PyTorch wheels on macOS. It requires matching Python wheels for your platform. Linux x64 with Python 3.12 is the tested configuration. You can use playback while leaving UVR uninstalled.
 
 **Upgrading an existing library** preserves saved preferences and explicit MelBand settings. To switch, open **Settings → Separation**, select **UVR 6 CLI**, choose **MDX** and save. The default model name is `UVR-MDX-NET Inst HQ 5`. Select `auto` or `cpu`.
 
-**NVIDIA GPU on x64 Linux or Windows.** First check that `nvidia-smi` sees the GPU on the machine running Karaoke. Stop the server and run these steps on that machine.
-
-```bash
-python3 karaoke.py install --uvr-gpu
-python3 karaoke.py doctor
-python3 karaoke.py start
-```
-
-On Windows, use `py -3.12` in place of `python3`. This installs CUDA 12.8 PyTorch and ONNX Runtime GPU in a separate project-local environment, which the launcher picks up once setup succeeds. It may take several GB. In **Settings → Separation**, choose **Auto**. The **UVR compute** diagnostic reports the device UVR detects. If it still shows CPU only, check the server’s NVIDIA driver or container GPU access. CPU remains available as a setting. Existing stems are reused, so test GPU processing with a new recording.
+**NVIDIA GPU on x64 Linux or Windows.** Check that `nvidia-smi` sees the GPU on the server. Install **UVR 6 for NVIDIA** in Components, then select **Auto** under **Settings → Separation**. The managed CUDA environment takes precedence over the standard environment. Removing it makes the studio use the available standard or external engine again. For headless installs, use `python3 karaoke.py install --uvr-gpu`.
 
 For a custom GPU build or an existing model library, configure `UVR_CLI` or `UVR_PYTHON` before installing and starting. Setup also recognizes a bundled `engines/uvr6/UVR_CLI` or a CLI on PATH. External installations manage their own weights. Set `UVR_MODELS_DIR` to override the model location. Use the exact two-stem model name from [UVR's list-models command](https://github.com/Anjok07/ultimatevocalremovergui/blob/v6.0.3/docs/COMMAND_LINE.md). The adapter expects one vocals and one instrumental WAV at 44.1 kHz stereo.
 
@@ -141,12 +104,12 @@ Open **Lyrics** on Stage or **More actions → Lyrics and subtitles** in the Lib
 
 1. **Import / edit** accepts timed LRC, SRT and WebVTT. Paste text or open a subtitle file. Use **Edit cues** to correct individual timestamps or lines.
 2. **Find lyrics** searches [LRCLIB](https://lrclib.net/docs) by title and artist and sorts timed results by closeness to the recording length. Preview and save the matching version. Search sends song metadata to LRCLIB. Some recordings may have no timed match or may use a different edit of the song.
-3. **Transcribe** uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on the prepared vocal stem. Install it with `python3 karaoke.py install --asr` and restart. Use `py -3.12` on Windows. The first job downloads the multilingual Small model into `models/asr/`. Audio is processed locally. The job runs on CPU and appears in Processing. Leave language blank to detect it, or enter a code such as `th` or `en`. Review the generated words and timing before singing.
+3. **Transcribe** uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on the prepared vocal stem. Install **Lyric transcription** in **Settings → Components**. For headless installs, use `python3 karaoke.py install --asr`. The first job downloads the multilingual Small model into `models/asr/`. Audio is processed locally. The job runs on CPU and appears in Processing. Leave language blank to detect it, or enter a code such as `th` or `en`. Review the generated words and timing before singing.
 4. **Timing offset** shifts the whole track. Positive values display lyrics later. Subtitles follow the audio position on Stage, fullscreen and TV. Press **C** to toggle subtitles in either window. **Export WebVTT** includes the saved offset.
 
 ## Move a library
 
-Stop the server and copy the whole `storage/` folder, including the database and any SQLite sidecars, along with your source checkout. Include `models/` to reuse your weights. Exclude `.venv`, `.next`, `out`, `node_modules`, `runtime/` and machine-specific engines. Run step 2 again in the new folder.
+Stop the server and copy the whole `storage/` folder, including the database and any SQLite sidecars, along with your source checkout. Include `models/` to reuse your weights. Exclude `.venv`, `.next`, `out`, `node_modules`, `runtime/` and machine-specific engines. Run setup in the new folder and reinstall the optional components you need.
 
 Managed media paths are relative in SQLite and recording metadata. The API resolves them against `STORAGE_DIR`. On startup, legacy SQLite paths matching existing recording files are converted after backing up the database and affected metadata in `storage/backups`. External files registered via `local_audio_path` keep their original paths and must remain available separately. If you override `DATABASE_URL`, move that database separately too.
 
@@ -164,6 +127,9 @@ For an audio-only recording that is already ready, use **More actions → Downlo
 
 ## API
 
+- `GET /api/components` reads first-run state, component status and installation progress.
+- `POST /api/components/operations` installs or removes the selected managed components.
+- `PUT /api/components/setup` marks first setup complete.
 - `GET /api/playback` and `PUT /api/playback` — read or update the lineup with a revision check.
 - `GET /api/settings/resources` — server utilization.
 - `GET /api/search?q=` — metadata search or URL metadata.

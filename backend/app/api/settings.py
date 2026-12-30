@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 
 from ..schemas import SettingsUpdate
 from ..services import model_catalog
+from ..services.components import maintenance
 from ..services.uvr import command as uvr_command
 from ..services.uvr import device_info as uvr_device_info
 from ..services.separation import load_settings, save_settings
@@ -120,6 +121,15 @@ def models() -> dict:
 
 @router.post("/models/{key}")
 def install_model(key: str) -> dict:
+    if not maintenance.acquire(blocking=False):
+        raise HTTPException(409, "Wait for component or model maintenance to finish.")
+    try:
+        return _install_model(key)
+    finally:
+        maintenance.release()
+
+
+def _install_model(key: str):
     pinned = key in model_catalog.MODELS
     if not pinned and not re.fullmatch(r"[0-9a-f]{24}", key):
         raise HTTPException(404, "Unknown model")

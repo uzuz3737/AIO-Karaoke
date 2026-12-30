@@ -21,7 +21,8 @@ def managed_interpreters() -> tuple[Path, Path]:
 def command() -> list[str]:
     cpu, cuda = managed_interpreters()
     wrapper = str(ROOT_DIR / "scripts/uvr_cli.py")
-    if interpreter := os.environ.get("UVR_PYTHON"):
+    interpreter = os.environ.get("UVR_PYTHON")
+    if interpreter and interpreter != os.environ.get("KARAOKE_AUTO_UVR_PYTHON"):
         if Path(interpreter) in (cpu, cuda):
             return [interpreter, wrapper]
         return [interpreter, "-m", "uvr6.cli"]
@@ -113,7 +114,7 @@ class UVR:
                 raise
             except OSError as exc:
                 raise SeparationError(
-                    "Could not start UVR 6. Run karaoke.py install or check UVR_CLI and UVR_PYTHON."
+                    "Could not start UVR 6. Install it in Settings → Components or check the external UVR configuration."
                 ) from exc
             finally:
                 self.process = None

@@ -13,6 +13,7 @@ from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import models  # noqa: F401 - register all tables before database initialization
+from .api.components import router as components_router
 from .api.jobs import router as jobs_router
 from .api.lyrics import router as lyrics_router
 from .api.playback import router as playback_router
@@ -20,6 +21,7 @@ from .api.recordings import router as recordings_router
 from .api.search import router as search_router
 from .api.settings import router as settings_router
 from .database import SessionLocal, initialize_database
+from .services.components import ComponentManager, enable_media_path
 from .services.storage import ROOT_DIR, STORAGE_DIR, ensure_storage
 from .workers.jobs import JobManager
 
@@ -27,13 +29,16 @@ from .workers.jobs import JobManager
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_storage()
+    enable_media_path()
     initialize_database()
     manager = JobManager()
     app.state.job_manager = manager
+    app.state.components = ComponentManager()
     await manager.start()
     try:
         yield
     finally:
+        await app.state.components.stop()
         await manager.stop()
 
 
@@ -81,6 +86,7 @@ app.add_middleware(
     allow_methods=("*",),
     allow_headers=("*",),
 )
+app.include_router(components_router)
 app.include_router(search_router)
 app.include_router(recordings_router)
 app.include_router(jobs_router)

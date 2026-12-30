@@ -1,7 +1,8 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../lib/api";
+import { api, requestJson } from "../lib/api";
+import ComponentsSetup, { type SetupStatus } from "./ComponentsSetup";
 import { isJobActive, isJobFinished, isRecordingReady } from "../lib/format";
 import type {
   AppView,
@@ -60,6 +61,7 @@ export default function Dashboard() {
   const [submitted, setSubmitted] = useState("");
   const [filter, setFilter] = useState<LibraryFilter>("all");
   const [help, setHelp] = useState(false);
+  const [firstSetup, setFirstSetup] = useState(false);
   const [importing, setImporting] = useState(false);
   const [dock, setDock] = useState(false);
   const menu = useRef<HTMLDialogElement>(null);
@@ -154,6 +156,16 @@ export default function Dashboard() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    requestJson<SetupStatus>("/api/components", { signal: controller.signal })
+      .then(({ initialized }) => {
+        if (!initialized && !controller.signal.aborted) setFirstSetup(true);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   const activeJobCount = useMemo(() => jobs.filter(isJobActive).length, [jobs]);
   const finishedJobCount = useMemo(() => jobs.filter(isJobFinished).length, [jobs]);
@@ -639,6 +651,16 @@ export default function Dashboard() {
           </aside>
         )}
       </div>
+      {firstSetup && (
+        <ComponentsSetup
+          firstRun
+          done={() => {
+            setFirstSetup(false);
+            void load({ silent: true });
+          }}
+          onChange={() => void load({ silent: true })}
+        />
+      )}
       {help && (
         <Modal title="Keyboard shortcuts" close={() => setHelp(false)}>
           {[

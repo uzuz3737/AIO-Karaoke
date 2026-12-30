@@ -71,6 +71,7 @@ def configure_uvr(root):
         os.environ["UVR_CLI"] = str(bundled)
     elif python.is_file():
         os.environ["UVR_PYTHON"] = str(python)
+        os.environ["KARAOKE_AUTO_UVR_PYTHON"] = str(python)
     else:
         return
     os.environ.setdefault("UVR_MODELS_DIR", str(root / "models/uvr6"))
@@ -178,18 +179,27 @@ def install_group(root, names, destination):
             raise
 
 
-def ensure_tools(root, local=False):
-    node, media = tool_dirs(root)
-    for names, folder, dest in [
-        (("node", "npm"), node, node if WINDOWS else node.parent),
-        (("ffmpeg", "ffprobe"), media, media),
-    ]:
-        paths = check(names, folder if local else None)
-        if all(paths.values()):
-            continue
-        print("Installing project copies of", ", ".join(names), flush=True)
-        install_group(root, names, dest)
+def ensure_media(root, local=False):
+    media = tool_dirs(root)[1]
+    names = ("ffmpeg", "ffprobe")
+    if not all(check(names, media if local else None).values()):
+        print("Installing project copies of FFmpeg and FFprobe", flush=True)
+        install_group(root, names, media)
+
+
+def ensure_node(root, local=False):
+    node = tool_dirs(root)[0]
+    names = ("node", "npm")
+    if not all(check(names, node if local else None).values()):
+        print("Installing project copies of Node.js and npm", flush=True)
+        install_group(root, names, node if WINDOWS else node.parent)
     return shutil.which(NPM)
+
+
+def ensure_tools(root, local=False):
+    npm = ensure_node(root, local=local)
+    ensure_media(root, local=local)
+    return npm
 
 
 def seed_pip(root, python):
