@@ -59,7 +59,8 @@ function Deck({
 }) {
   const root = useRef<HTMLDivElement>(null);
   const audioOnly = r.source_url && r.local_audio_path?.match(/\.audio\.\w+$/);
-  const [video, setVideo] = useState(!!r.local_audio_path && !audioOnly);
+  const [failedVideoPath, setFailedVideoPath] = useState<string | null>(null);
+  const video = !!r.local_audio_path && !audioOnly && failedVideoPath !== r.local_audio_path;
   const [broken, setBroken] = useState(false);
   const [missing, setMissing] = useState<AudioMode[]>([]);
   const unavailable = broken || missing.includes(mode);
@@ -163,7 +164,11 @@ function Deck({
           preload="auto"
           src={api.videoUrl(r.id)}
           poster={r.thumbnail_url ?? undefined}
-          onError={() => setVideo(false)}
+          onLoadedData={() => {
+            const clock = root.current?.querySelector("audio");
+            if (clock) sync(clock, true);
+          }}
+          onError={() => setFailedVideoPath(r.local_audio_path)}
         />
       ) : (
         <div className="stage-artwork">

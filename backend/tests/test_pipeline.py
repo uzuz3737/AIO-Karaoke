@@ -324,3 +324,66 @@ def test_delete_single_and_all_recordings(tmp_path: Path) -> None:
         assert cleared.json()["cleared"] >= 1
         assert client.get("/api/recordings").json() == []
         assert source_b.is_file()
+
+
+def test_download_stage_video_for_ready_recording_reuses_stems(tmp_path, monkeypatch):
+    import shutil
+    from unittest.mock import MagicMock
+
+    import yt_dlp
+
+    from app.services.storage import ensure_recording_dirs
+
+    sample = tmp_path / "fixture.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=black:s=16x16:d=0.1",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+            "-t", "0.1", "-c:v", "libx264", "-c:a", "aac", str(sample),
+        ],
+        check=True,
+    )
+    downloader = MagicMock()
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", downloader)
+
+    def download(urls):
+        assert urls == ["https://www.youtube.com/watch?v=testvideo01"]
+        options = downloader.call_args.args[0]
+        assert all("[height<=1080]" in choice for choice in options["format"].split("/"))
+        assert options["merge_output_format"] == "mp4"
+        path = options["outtmpl"].replace("%(id)s", "testvideo01").replace("%(ext)s", "mp4")
+        shutil.copyfile(sample, path)
+
+    downloader.return_value.__enter__.return_value.download.side_effect = download
+    with TestClient(app) as client:
+        pipeline = app.state.job_manager.pipeline
+        pipeline.separation = FakeSeparation(fail=True)
+        recording_id = client.post("/api/recordings", json={
+            "title": "Stage video fixture", "source_url": "https://youtu.be/testvideo01",
+        }).json()["id"]
+        root = ensure_recording_dirs(recording_id)
+        with SessionLocal() as db:
+            recording = db.get(Recording, recording_id)
+            recording.local_audio_path = str(root / "source/testvideo01.audio.wav")
+            recording.normalized_path = str(root / "normalized/ready.wav")
+            recording.vocals_path = str(root / "vocals/ready.wav")
+            recording.instrumental_path = str(root / "instrumentals/ready.wav")
+            for path in (recording.local_audio_path, recording.normalized_path,
+                         recording.vocals_path, recording.instrumental_path):
+                make_wav(Path(path), channels=2)
+            db.commit()
+        route = f"/api/recordings/{recording_id}"
+        assert client.post(route + "/process", json={"download_video": True}).status_code == 400
+        response = client.post(route + "/process", json={
+            "allow_download": True, "download_video": True,
+        })
+        assert response.status_code == 202
+        job = wait_for_job(client, response.json()["id"])
+        assert job["status"] == "completed", job
+        result = client.get(route).json()
+        assert Path(result["vocals_path"]).name == "ready.wav"
+        video = client.get(route + "/video", headers={"Range": "bytes=0-15"})
+        assert video.status_code == 206
+        assert video.content == sample.read_bytes()[:16]
+        downloader.assert_called_once()

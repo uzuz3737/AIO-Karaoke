@@ -44,6 +44,7 @@ class RecordingCreate(BaseModel):
 
 class ProcessRequest(BaseModel):
     allow_download: bool = False
+    download_video: bool = False
 
 
 class SettingsUpdate(BaseModel):

@@ -11,7 +11,13 @@ import {
   Search,
 } from "lucide-react";
 import { entry, type Playback } from "../hooks/usePlayback";
-import { isJobActive, isRecordingReady, formatAudioSpec, formatDuration } from "../lib/format";
+import {
+  canAddStageVideo,
+  isJobActive,
+  isRecordingReady,
+  formatAudioSpec,
+  formatDuration,
+} from "../lib/format";
 import type { AppView, Recording, ProcessingJob, LibraryFilter } from "../types";
 import ConfirmButton from "./ConfirmButton";
 import YouTubePreview from "./YouTubePreview";
@@ -21,7 +27,7 @@ export interface Collection {
   player: Playback;
   jobs: ProcessingJob[];
   go: (v: AppView) => void;
-  prepare: (song: Recording) => void;
+  prepare: (song: Recording, withVideo?: boolean) => void;
   deleting: number | null;
   remove: (song: Recording) => Promise<void>;
 }
@@ -166,6 +172,17 @@ export function SongRows({ songs, collection }: { songs: Recording[]; collection
                   {liked(selected) ? "Remove from favorites" : "Add to favorites"}
                 </button>
               </>
+            )}
+            {isRecordingReady(selected) && canAddStageVideo(selected) && (
+              <button
+                disabled={busy(selected)}
+                onClick={() => {
+                  setItem(null);
+                  prepare(selected, true);
+                }}
+              >
+                Download stage video (up to 1080p)
+              </button>
             )}
             <YouTubePreview url={selected.source_url} title={selected.title} pause={p.pause} />
             <ConfirmButton

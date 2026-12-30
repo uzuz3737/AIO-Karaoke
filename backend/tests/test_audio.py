@@ -119,3 +119,20 @@ def test_authorized_acquisition_only_requests_audio(tmp_path, monkeypatch):
     assert fake.call_args.args[0]["format"] == "bestaudio"
     assert service.download("https://youtu.be/testembed01", 1) == source
     fake.assert_called_once()
+
+
+def test_stage_video_verification_rejects_over_1080p(monkeypatch, tmp_path):
+    import json
+
+    from app.services import acquisition
+    from app.services.errors import AcquisitionError
+
+    def probe(*args, **kwargs):
+        return json.dumps({"streams": [
+            {"codec_type": "video", "codec_name": "h264", "width": 2560, "height": 1440},
+            {"codec_type": "audio", "codec_name": "aac"},
+        ]}).encode()
+
+    monkeypatch.setattr(acquisition.subprocess, "check_output", probe)
+    with pytest.raises(AcquisitionError, match="1080p"):
+        acquisition.AcquisitionService._verify_stage_video(tmp_path / "oversized.mp4")

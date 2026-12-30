@@ -40,12 +40,16 @@ export function getPipelineStepIndex(stage: string, status: JobStatus): number {
   }
   const idx = PIPELINE_STEPS.findIndex((step) => normalized.startsWith(step.key));
   if (idx >= 0) return idx;
+  if (normalized === "acquiring_video") {
+    return PIPELINE_STEPS.findIndex((step) => step.key === "acquiring_audio");
+  }
   if (normalized === "preparing") return 0;
   return -1;
 }
 
 export function formatStageLabel(value: string): string {
   if (!value) return "Queued";
+  if (value === "acquiring_video") return "Downloading stage video";
   if (value === "loading_model") {
     return "Loading separation model (first run may download ~913 MB)…";
   }
@@ -119,4 +123,9 @@ export function formatAudioSpec(recording: Recording): string {
     parts.push(recording.channels === 2 ? "Stereo" : recording.channels === 1 ? "Mono" : `${recording.channels}ch`);
   }
   return parts.join(" · ");
+}
+
+export function canAddStageVideo(recording: Recording): boolean {
+  return !!recording.source_url &&
+    (!recording.local_audio_path || /\.audio\.\w+$/.test(recording.local_audio_path));
 }

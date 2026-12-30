@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..database import SessionLocal
 from ..database.portable import portable
-from ..models import Recording, Song
+from ..models import ProcessingJob, Recording, Song
 from ..services.acquisition import AcquisitionService
 from ..services.audio import CHANNELS, SAMPLE_RATE, AudioInfo, AudioService
 from ..services.errors import AudioError, CancellationRequested, PipelineError, SeparationError
@@ -71,6 +71,18 @@ class RecordingPipeline:
             raise PipelineError("Recording has no source URL or local audio file")
 
         root = ensure_recording_dirs(recording_id)
+        with SessionLocal() as db:
+            job = db.get(ProcessingJob, job_id)
+            wants_video = bool(job and job.download_video)
+        if wants_video:
+            if not recording.download_allowed or not recording.source_url:
+                raise PipelineError("Download permission and a YouTube source are required for stage video")
+            source = await self._acquire(
+                job_id, recording_id, recording.source_url, update, should_cancel, video=True,
+            )
+            self._update_recording(recording_id, local_audio_path=str(source))
+            recording, song = self._recording(recording_id)
+
         final_vocals = root / "vocals" / f"{recording_id}_vocals.wav"
         final_instrumental = root / "instrumentals" / f"{recording_id}_instrumental.wav"
         if await self._valid_stems(final_vocals, final_instrumental):
@@ -106,23 +118,8 @@ class RecordingPipeline:
                 raise PipelineError(
                     "Download permission was not confirmed; resubmit with allow_download=true"
                 )
-            update(job_id, status="running", current_stage="acquiring_audio", progress=5)
-
-            def download_progress(value: int, **details) -> None:
-                update(
-                    job_id,
-                    status="running",
-                    current_stage="acquiring_audio",
-                    progress=5 + round(value * 0.15),
-                    metrics=dict(phase="download", **details) if details else None,
-                )
-
-            source = await asyncio.to_thread(
-                self.acquisition.download,
-                recording.source_url,
-                recording_id,
-                download_progress,
-                should_cancel,
+            source = await self._acquire(
+                job_id, recording_id, recording.source_url, update, should_cancel,
             )
             self._update_recording(recording_id, local_audio_path=str(source))
             self._check_cancel(should_cancel)
@@ -202,6 +199,24 @@ class RecordingPipeline:
         if not await self._valid_stems(final_vocals, final_instrumental):
             raise SeparationError("Separated output verification failed")
         update(job_id, status="completed", current_stage="completed", progress=100)
+
+    async def _acquire(self, job_id, recording_id, url, update, should_cancel, *, video=False):
+        stage = "acquiring_video" if video else "acquiring_audio"
+
+        def report(value: int, **details) -> None:
+            update(
+                job_id,
+                status="running",
+                current_stage=stage,
+                progress=5 + round(value * 0.15),
+                metrics=dict(phase="download", **details) if details else None,
+            )
+
+        report(0)
+        download = self.acquisition.download_video if video else self.acquisition.download
+        source = await asyncio.to_thread(download, url, recording_id, report, should_cancel)
+        self._check_cancel(should_cancel)
+        return source
 
     @asynccontextmanager
     async def _inference_slot(self, should_cancel):

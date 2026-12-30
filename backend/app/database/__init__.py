@@ -48,6 +48,7 @@ def initialize_database() -> None:
             "metrics": "JSON",
             "started_at": "DATETIME",
             "cancel_requested": "BOOLEAN DEFAULT 0",
+            "download_video": "BOOLEAN NOT NULL DEFAULT 0",
         },
     }
     with engine.begin() as connection:

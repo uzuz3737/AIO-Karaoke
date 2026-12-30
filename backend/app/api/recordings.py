@@ -233,10 +233,11 @@ async def process_recording(
     )
     if active is not None or manager.has_active_recording(recording_id):
         raise HTTPException(status_code=409, detail="Recording already has an active job")
+    if payload.download_video and (not recording.source_url or not payload.allow_download):
+        raise HTTPException(400, "A YouTube source and confirmed download permission are required for stage video")
     if payload.allow_download:
         recording.download_allowed = True
-        db.commit()
-    job = ProcessingJob(recording_id=recording_id)
+    job = ProcessingJob(recording_id=recording_id, download_video=payload.download_video)
     db.add(job)
     db.commit()
     db.refresh(job)

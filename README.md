@@ -137,9 +137,9 @@ Activate `.venv` and run `uvicorn app.main:app --app-dir backend --reload --port
 
 Choose **YouTube** in Discover, under **More actions** in Library or on Stage to watch the original in an embedded player. This pauses karaoke and streams directly in the browser. Closing the preview unloads it. Use **Open on YouTube** if embedding is unavailable. Watching does not create a processing job or save media to the server.
 
-Karaoke uses a separate audio source. The embed keeps its original audio and controls in accordance with [YouTube player policies](https://developers.google.com/youtube/terms/developer-policies). For synchronized video with separated stems, use your own local video file. Previously saved videos remain playable.
+When preparing an authorized YouTube source, choose **Audio and stage video (up to 1080p)** to save a browser-compatible MP4. Stage plays the saved video muted and synchronizes it to the local stems. Audio only remains the default. If compatible MP4 video is unavailable, use the embed, prepare audio only, or register a local video you already have.
 
-Search requests metadata only. For authorized processing, the dashboard asks for permission before setting `allow_download=true`. New acquisitions request audio only and fail if no audio-only format is available. Only process files you have the right and platform permission to acquire and use. You can register an existing file with `local_audio_path`.
+For an audio-only recording that is already ready, use **More actions → Download stage video**. The job reuses the existing stems. Searches and embeds do not save media. Download only sources you have permission to acquire and use. Existing local files can be registered with `local_audio_path`.
 
 ## API
 
@@ -150,7 +150,7 @@ Search requests metadata only. For authorized processing, the dashboard asks for
 - `GET /api/recordings`, `GET /api/recordings/{id}`.
 - `GET /api/recordings/{id}/audio/{normalized|vocals|instrumental}` — stream a recording's stored WAV.
 - `GET /api/recordings/{id}/video` — stream a stored source only when it contains a video stream.
-- `POST /api/recordings/{id}/process` — submit processing; body `{"allow_download": true}` when downloading is permitted.
+- `POST /api/recordings/{id}/process` — submit processing. Set `allow_download` for permitted downloads and `download_video` to save a stage video at up to 1080p.
 - `POST /api/jobs` — legacy local test job or a recording job.
 - `GET /api/jobs`, `GET /api/jobs/{id}`.
 - `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry`.

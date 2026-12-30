@@ -71,6 +71,7 @@ export default function Dashboard() {
   const [selected, setSelected] = useState<Recording | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
   const [allowDownload, setAllowDownload] = useState(false);
+  const [downloadVideo, setDownloadVideo] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [clearingJobs, setClearingJobs] = useState(false);
 
@@ -197,8 +198,7 @@ export default function Dashboard() {
     setNotice(null);
     try {
       const recording = await api.createRecording(result);
-      setSelected(recording);
-      setAllowDownload(false);
+      prepare(recording);
       setRecordings((current) => [
         recording,
         ...current.filter((item) => item.id !== recording.id),
@@ -216,7 +216,7 @@ export default function Dashboard() {
     setProcessing(true);
     setNotice(null);
     try {
-      const job = await api.processRecording(selected.id, allowDownload);
+      const job = await api.processRecording(selected.id, allowDownload, downloadVideo);
       setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
       const title = selected.title;
       setSelected(null);
@@ -291,7 +291,8 @@ export default function Dashboard() {
     },
     [player],
   );
-  function prepare(r: Recording) {
+  function prepare(r: Recording, withVideo = false) {
+    setDownloadVideo(withVideo);
     setSelected(r);
     setAllowDownload(false);
     setProcessError("");
@@ -649,7 +650,9 @@ export default function Dashboard() {
       )}
       {selected && (
         <Modal
-          title="Prepare song"
+          title={
+            isRecordingReady(selected) && downloadVideo ? "Download stage video" : "Prepare song"
+          }
           close={() => {
             if (!processing) {
               setSelected(null);
@@ -660,6 +663,11 @@ export default function Dashboard() {
           <SelectionBar
             recording={selected}
             allowDownload={allowDownload}
+            downloadVideo={downloadVideo}
+            onDownloadVideoChange={(enabled) => {
+              setDownloadVideo(enabled);
+              setAllowDownload(false);
+            }}
             processing={processing}
             hasActiveJob={jobs.some((j) => j.recording_id === selected.id && isJobActive(j))}
             onAllowDownloadChange={setAllowDownload}

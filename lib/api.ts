@@ -73,13 +73,13 @@ export const api = {
       "Could not save recording",
     ),
 
-  processRecording: (recordingId: number, allowDownload: boolean) =>
+  processRecording: (recordingId: number, allowDownload: boolean, downloadVideo = false) =>
     requestJson<ProcessingJob>(
       `/api/recordings/${recordingId}/process`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ allow_download: allowDownload }),
+        body: JSON.stringify({ allow_download: allowDownload, download_video: downloadVideo }),
       },
       "Could not start processing",
     ),

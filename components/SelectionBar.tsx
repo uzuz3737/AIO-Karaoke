@@ -8,6 +8,8 @@ interface SelectionBarProps {
   recording: Recording;
   allowDownload: boolean;
   processing: boolean;
+  downloadVideo: boolean;
+  onDownloadVideoChange: (enabled: boolean) => void;
   hasActiveJob: boolean;
   onAllowDownloadChange: (checked: boolean) => void;
   onProcess: () => void;
@@ -19,6 +21,8 @@ export default function SelectionBar({
   recording,
   allowDownload,
   processing,
+  downloadVideo,
+  onDownloadVideoChange,
   hasActiveJob,
   onAllowDownloadChange,
   onProcess,
@@ -26,7 +30,12 @@ export default function SelectionBar({
   onViewQueue,
 }: SelectionBarProps) {
   const ready = isRecordingReady(recording);
-  const needsDownload = !recording.local_audio_path && !recording.normalized_path;
+  const needsDownload =
+    downloadVideo || (!recording.local_audio_path && !recording.normalized_path);
+  const offerFormat =
+    !!recording.source_url &&
+    !ready &&
+    (!recording.local_audio_path || /\.audio\.\w+$/.test(recording.local_audio_path));
 
   return (
     <section className="selection-card" aria-label="Selected recording">
@@ -60,7 +69,7 @@ export default function SelectionBar({
       </div>
 
       <div className="selection-footer">
-        {ready ? (
+        {ready && !downloadVideo ? (
           <>
             <p className="selection-note">
               Vocal and instrumental stems are already saved locally.
@@ -89,19 +98,38 @@ export default function SelectionBar({
           </>
         ) : (
           <>
+            {offerFormat && (
+              <label className="field-group">
+                Save to library
+                <select
+                  className="text-input"
+                  value={downloadVideo ? "video" : "audio"}
+                  disabled={processing}
+                  onChange={(event) => onDownloadVideoChange(event.target.value === "video")}
+                >
+                  <option value="audio">Audio only</option>
+                  <option value="video">Audio and stage video (up to 1080p)</option>
+                </select>
+              </label>
+            )}
+            {ready && downloadVideo && (
+              <p className="selection-note">Your existing stems will be reused.</p>
+            )}
             {needsDownload ? (
               <label className={allowDownload ? "permission-card checked" : "permission-card"}>
                 <input
                   type="checkbox"
                   checked={allowDownload}
+                  disabled={processing}
                   onChange={(event) => onAllowDownloadChange(event.target.checked)}
                 />
                 <span className="permission-check" aria-hidden="true">
                   {allowDownload && <CheckIcon size={12} />}
                 </span>
                 <span className="permission-copy">
-                  I confirm I have permission to download this recording&apos;s audio for local
-                  processing. No video will be saved.
+                  {downloadVideo
+                    ? "I have permission to download this recording’s audio and video for local use."
+                    : "I have permission to download this recording’s audio for local processing."}
                 </span>
               </label>
             ) : (
@@ -117,7 +145,9 @@ export default function SelectionBar({
                 disabled={processing || (needsDownload && !allowDownload)}
               >
                 <SparklesIcon size={15} />
-                <span>{processing ? "Starting…" : "Process recording"}</span>
+                <span>
+                  {processing ? "Starting…" : ready ? "Download video" : "Process recording"}
+                </span>
               </button>
             </div>
           </>
