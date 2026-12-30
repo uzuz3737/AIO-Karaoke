@@ -39,7 +39,7 @@ def test_setup_builds_and_launches(launcher, monkeypatch):
     assert build.args == ("npm", "run", "build")
     launcher.doctor.assert_called_once()
     args = launcher.start.call_args.args[0]
-    assert args.port == 8100 and args.open
+    assert args.host == "127.0.0.1" and args.port == 8100 and args.open
 
 
 def test_install_does_not_launch(launcher, monkeypatch):
@@ -89,3 +89,47 @@ def test_without_ensurepip_seeds_only_the_project_env(launcher, monkeypatch):
     launcher.main()
     launcher.venv.create.assert_called_once_with(launcher.ENV, with_pip=False)
     launcher.local_tools.seed_pip.assert_called_once_with(launcher.ROOT, launcher.PYTHON)
+
+
+@pytest.mark.parametrize(
+    "host, browser",
+    [
+        ("0.0.0.0", "127.0.0.1"),
+        ("::", "[::1]"),
+        ("::1", "[::1]"),
+        ("192.168.1.10", "192.168.1.10"),
+        ("studio.local", "studio.local"),
+    ],
+)
+def test_bind_and_browser_targets(monkeypatch, host, browser):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    import karaoke
+
+    process = Mock()
+    process.wait.return_value = 0
+    spawn = Mock(return_value=process)
+    ready = Mock()
+    monkeypatch.setattr(karaoke.subprocess, "Popen", spawn)
+    monkeypatch.setattr(karaoke, "open_when_ready", ready)
+    args = karaoke.argparse.Namespace(host=host, port=8012, open=True)
+    assert karaoke.start(args) == 0
+    command = spawn.call_args.args[0]
+    assert command[command.index("--host") + 1] == host
+    assert spawn.call_args.kwargs["env"]["KARAOKE_BIND_HOST"] == host
+    ready.assert_called_once_with(process, f"http://{browser}:8012")
+
+
+@pytest.mark.parametrize("command", ["start", "setup"])
+def test_custom_host(launcher, monkeypatch, command):
+    monkeypatch.setattr(sys, "argv", ["karaoke.py", command, "--host", "0.0.0.0"])
+    launcher.main()
+    assert launcher.start.call_args.args[0].host == "0.0.0.0"
+
+
+@pytest.mark.parametrize("host", ["", "http://studio", "host:8111", "*", "999.0.0.1", "a/b"])
+def test_bad_host_stops_before_install(launcher, monkeypatch, host):
+    monkeypatch.setattr(sys, "argv", ["karaoke.py", "setup", "--host", host])
+    with pytest.raises(SystemExit):
+        launcher.main()
+    launcher.local_tools.ensure_tools.assert_not_called()
+    launcher.start.assert_not_called()

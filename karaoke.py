@@ -2,8 +2,10 @@
 
 import argparse
 from importlib.util import find_spec
+from ipaddress import ip_address
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +43,25 @@ def doctor():
     print("Free space (GiB)", shutil.disk_usage(ROOT).free // 2**30)
 
 
+def parse_host(value):
+    try:
+        address = ip_address(value)
+    except ValueError:
+        if (
+            len(value) <= 253
+            and any(c.isalpha() for c in value)
+            and all(
+                re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                for label in value.split(".")
+            )
+        ):
+            return value.lower()
+    else:
+        if "%" not in value:
+            return str(address)
+    raise argparse.ArgumentTypeError("Use a hostname or IP address without a scheme or port.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -53,6 +74,11 @@ def main():
     parser.add_argument(
         "--ml", action="store_true", help="Install native MelBand with setup or install"
     )
+    parser.add_argument(
+        "--host",
+        type=parse_host,
+        help="Bind address (default 127.0.0.1). Use 0.0.0.0 for all IPv4 interfaces on a trusted network.",
+    )
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--open", action="store_true", help="Open the studio in the local browser")
     parser.add_argument("--fix", action="store_true", help="Install missing tools with doctor")
@@ -62,6 +88,9 @@ def main():
         help="Install project copies even when system tools are available",
     )
     args = parser.parse_args()
+    if args.host is not None and args.command not in ("start", "setup"):
+        parser.error("Use --host with start or setup.")
+    args.host = args.host or "127.0.0.1"
     if not 1 <= args.port <= 65535:
         parser.error("Choose a port from 1 to 65535")
     if args.fix and args.command != "doctor":
@@ -111,7 +140,21 @@ def main():
 def start(args):
     if not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe")):
         print("Processing requires ffmpeg and ffprobe on PATH or in runtime/bin.")
-    url = f"http://127.0.0.1:{args.port}"
+    env = {**os.environ, "KARAOKE_BIND_HOST": args.host}
+    browser_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(args.host, args.host)
+    if ":" in browser_host:
+        browser_host = f"[{browser_host}]"
+    url = f"http://{browser_host}:{args.port}"
+    if args.host not in ("localhost", "127.0.0.1", "::1"):
+        print(
+            "Warning: No login is required. Anyone who can connect can change the library. "
+            "Use a trusted network only.",
+            flush=True,
+        )
+    if args.host in ("0.0.0.0", "::"):
+        print(
+            f"On other devices, use the server's network address and port {args.port}.", flush=True
+        )
     print(f"Studio on this computer: {url}", flush=True)
     command = [
         str(PYTHON),
@@ -121,14 +164,14 @@ def start(args):
         "--app-dir",
         "backend",
         "--host",
-        "127.0.0.1",
+        args.host,
         "--port",
         str(args.port),
         "--no-proxy-headers",
     ]
     if not args.open and os.name != "nt":
-        os.execv(str(PYTHON), command)
-    process = subprocess.Popen(command)
+        os.execve(str(PYTHON), command, env)
+    process = subprocess.Popen(command, env=env)
     try:
         if args.open:
             open_when_ready(process, url)

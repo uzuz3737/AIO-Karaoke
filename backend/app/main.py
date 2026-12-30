@@ -1,11 +1,16 @@
+import os
+import re
 import shutil
 from contextlib import asynccontextmanager
+from ipaddress import ip_address
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
-from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.datastructures import Headers
+from starlette.responses import PlainTextResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import models  # noqa: F401 - register all tables before database initialization
 from .api.jobs import router as jobs_router
@@ -31,8 +36,44 @@ async def lifespan(app: FastAPI):
         await manager.stop()
 
 
+class StudioHostMiddleware:
+    """Accept the configured name and the actual destination IP, including IPv6."""
+
+    def __init__(self, app: ASGIApp, bind_host: str):
+        self.app = app
+        self.hosts = {"localhost", "127.0.0.1", "[::1]"}
+        self.wildcard = bind_host in ("0.0.0.0", "::")
+        if not self.wildcard:
+            self.hosts.add(f"[{bind_host}]" if ":" in bind_host else bind_host)
+
+    def accepts(self, scope: Scope) -> bool:
+        hosts = Headers(scope=scope).getlist("host")
+        if len(hosts) != 1:
+            return False
+        host = re.sub(r":[0-9]+$", "", hosts[0].lower())
+        if host in self.hosts:
+            return True
+        # Uvicorn supplies the socket's local address even on a wildcard bind.
+        server = scope.get("server")
+        if not self.wildcard or not server:
+            return False
+        try:
+            address = ip_address(server[0])
+        except ValueError:
+            return False
+        return host == (f"[{address}]" if address.version == 6 else str(address))
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] not in ("http", "websocket") or self.accepts(scope):
+            await self.app(scope, receive, send)
+        elif scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+        else:
+            await PlainTextResponse("Invalid host header", status_code=400)(scope, receive, send)
+
+
 app = FastAPI(title="AIO Karaoke API", version="0.2.0", lifespan=lifespan)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+app.add_middleware(StudioHostMiddleware, bind_host=os.getenv("KARAOKE_BIND_HOST", "127.0.0.1"))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=("http://localhost:3000", "http://127.0.0.1:3000"),

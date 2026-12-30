@@ -1,6 +1,6 @@
 # AIO Karaoke
 
-A local karaoke studio for Linux, Windows and macOS. FastAPI serves the exported Next.js interface, media, WebSockets and SQLite API on one loopback port. Run one server process per library.
+A local karaoke studio for Linux, Windows and macOS. FastAPI serves the exported Next.js interface, media, WebSockets and SQLite API on one port, bound to localhost by default. Run one server process per library.
 
 ## Quick start
 
@@ -70,6 +70,18 @@ py -3.12 karaoke.py start --open
 The studio opens at [127.0.0.1:8000](http://127.0.0.1:8000) on the computer running the command. Omit `--open` on a headless machine. Keep the terminal open while using the studio. Press Ctrl+C to stop it.
 
 **Shortcut after cloning** — `python3 karaoke.py setup --local-tools --open` combines steps 2–4. On Windows use `py -3.12 karaoke.py setup --local-tools --open`. See [ARGS.md](ARGS.md) for all commands, flags and defaults.
+
+### Trusted network access
+
+The studio has **no login**. Anyone who can reach it can view, change or delete library entries. Use a trusted network and keep the port off the public internet.
+
+For a headless server, run the following command to listen on all IPv4 interfaces. To limit access to one interface, replace `0.0.0.0` with that interface’s IP address.
+
+```bash
+python3 karaoke.py start --host 0.0.0.0 --port 8000
+```
+
+From a second device, open the server’s actual address, for example `http://192.168.1.10:8000`. You can also pass `--host` to `setup`. Omitting it on the next launch restores the local default.
 
 ### Project folders
 
