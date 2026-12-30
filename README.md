@@ -21,7 +21,7 @@ cd AIO-Karaoke
 
 ### 2. Install the application
 
-Choose the command for your system. The examples use `--local-tools` to keep all four tools in this folder. Omit the flag to reuse compatible tools already on PATH. Add `--ml` for native MelBand vocal separation. The base install supports playback of prepared songs and separately installed UVR 6.
+Choose the command for your system. The examples use `--local-tools` to keep all four tools in this folder. Omit the flag to reuse compatible tools already on PATH. Setup includes UVR 6 and a two-stem model by default. Allow several GB for the engine, packages and caches. Use `--no-uvr` to skip this step for playback only. Add `--ml` to install the optional MelBand engine.
 
 **Linux and macOS**
 
@@ -49,7 +49,7 @@ python3 karaoke.py doctor
 py -3.12 karaoke.py doctor
 ```
 
-Look for `Python environment True` and `Static UI True`. UVR 6 is optional. To repair just the tools, run `python3 karaoke.py doctor --fix --local-tools` or `py -3.12 karaoke.py doctor --fix --local-tools` on Windows. This leaves the application build, songs and playlists alone.
+Look for `Python environment True` and `Static UI True`. Check the UVR 6 location and the model directory. To repair just the tools, run `python3 karaoke.py doctor --fix --local-tools` or `py -3.12 karaoke.py doctor --fix --local-tools` on Windows. This leaves the application build, songs and playlists alone.
 
 ### 4. Start the studio
 
@@ -92,17 +92,24 @@ From a second device, open the server’s actual address, for example `http://19
 | `runtime/cache/` | pip and npm download caches and default ML caches |
 | `.venv/`, `node_modules/` | Python and frontend dependencies |
 | `models/melband/` | Native model weights downloaded on first use |
-| `models/uvr6/` | Default model folder for a CLI placed in `engines/uvr6/` |
+| `engines/uvr6/.venv/` | Isolated UVR 6 Python environment |
+| `models/uvr6/MDX_Net_Models/` | Inst HQ 5 model for the managed engine |
+| `runtime/uvr6/` | Managed UVR settings, logs and cache |
 | `storage/` | Library, playlists, settings and recordings |
 
 The launcher looks in its platform folders first, then `runtime/bin`, then your system PATH. It checks that Node.js is version 22 or newer and that the tools can run. If a tool fails, it repairs its pair together. Local binaries are available to the launcher and its children. A separate terminal still uses its own PATH.
 
-Automatic downloads target x64 and ARM64 Linux, macOS and Windows. On Windows ARM64 the media tools use x64 emulation. If a build is unavailable or incompatible, place compatible tools in `runtime/bin` and run `install` without `--local-tools`. Keep explicit model path overrides if you already have weights in another location.
+Node.js and media tool downloads target x64 and ARM64 Linux, macOS and Windows. On Windows ARM64 the media tools use x64 emulation. If a build is unavailable or incompatible, place compatible tools in `runtime/bin` and run `install` without `--local-tools`. Keep explicit model path overrides if you already have weights in another location.
 
 ### Separation engines
 
-- **Native MelBand** is the default. Run `python3 karaoke.py install --ml` with Git installed. On Windows substitute `py -3.12` for `python3`. The first inference may download weights. Choose `auto`, `cpu` or `cuda:0` in Settings. Use `MELBAND_MODELS_DIR` to reuse a compatible model cache.
-- **UVR 6** is optional. Install it and a two-stem MDX or VR model separately. Put `UVR_CLI` on PATH or in `engines/uvr6`, set `UVR_CLI` to the executable path, or set `UVR_PYTHON` to the interpreter in a UVR source installation. Use the exact name from `UVR_CLI list-models` in Settings. Select `auto` or `cpu`. `UVR_MODELS_DIR` can point at existing models. See [UVR's CLI guide](https://github.com/Anjok07/ultimatevocalremovergui/blob/master/docs/COMMAND_LINE.md). The adapter expects one vocals and one instrumental WAV at 44.1 kHz stereo. Test the CLI on your machine before a live session.
+**UVR 6 is the default for new libraries.** Both `install` and `setup` install the [UVR 6.0.3 CLI](https://github.com/Anjok07/ultimatevocalremovergui/releases/tag/v6.0.3) and the **UVR-MDX-NET Inst HQ 5** model. The launcher verifies the source archive and model checksums and checks that the CLI lists the model. The managed installer uses CPU PyTorch wheels on Linux and Windows and standard PyTorch wheels on macOS. It requires matching Python wheels for your platform. Linux x64 with Python 3.12 is the tested configuration. Use `--no-uvr` if the wheels are unavailable.
+
+**Upgrading an existing library** preserves saved preferences and explicit MelBand settings. To switch, open **Settings → Separation engine**, select **UVR 6 CLI**, choose **MDX** and save. The default model name is `UVR-MDX-NET Inst HQ 5`. Select `auto` or `cpu`.
+
+For a GPU build or an existing model library, configure `UVR_CLI` or `UVR_PYTHON` before installing and starting. Setup also recognizes a bundled `engines/uvr6/UVR_CLI` or a CLI on PATH. External installations manage their own weights. Set `UVR_MODELS_DIR` to override the model location. Use the exact two-stem model name from [UVR's list-models command](https://github.com/Anjok07/ultimatevocalremovergui/blob/v6.0.3/docs/COMMAND_LINE.md). The adapter expects one vocals and one instrumental WAV at 44.1 kHz stereo.
+
+**MelBand** remains available through `python3 karaoke.py install --ml` with Git installed. On Windows substitute `py -3.12` for `python3`. Choose MelBand in Settings. The first inference may download weights. Use `MELBAND_MODELS_DIR` to reuse a compatible cache.
 
 Settings changes apply to the next separation. Existing valid stems are reused. The native worker keeps its model until settings change, the worker is cancelled, or it has been idle for five minutes. UVR launches a process per song. Two jobs can prepare media concurrently with one shared inference slot. Set `KARAOKE_PIPELINE_SLOTS=1` before launching for sequential processing.
 
@@ -123,9 +130,13 @@ Managed media paths are relative in SQLite and recording metadata. The API resol
 
 Activate `.venv` and run `uvicorn app.main:app --app-dir backend --reload --port 8000`. In another terminal run `npm run dev` and open [the development interface](http://localhost:3000). Keep `NEXT_PUBLIC_API_URL` unset for same-origin production builds. The launcher reads backend configuration from the process environment. See `.env.example`.
 
-## YouTube permission
+## YouTube playback and processing
 
-Search only retrieves public metadata; it does not download video or audio. Processing a YouTube recording requires `allow_download=true`, and the dashboard asks for explicit confirmation before acquiring video and audio. Only download recordings you own, have permission to use, or are otherwise legally permitted to acquire. Do not use this integration to bypass YouTube restrictions or bot checks. Existing audio-only sources use the audio fallback player.
+Choose **YouTube** in Discover, Library or the full player to watch the original in an embedded player. This pauses karaoke and streams directly in the browser. Closing the preview unloads it. Use **Open on YouTube** if embedding is unavailable. Watching does not create a processing job or save media to the server.
+
+Karaoke uses a separate audio source. The embed keeps its original audio and controls in accordance with [YouTube player policies](https://developers.google.com/youtube/terms/developer-policies). For synchronized video with separated stems, use your own local video file. Previously saved videos remain playable.
+
+Search requests metadata only. For authorized processing, the dashboard asks for permission before setting `allow_download=true`. New acquisitions request audio only and fail if no audio-only format is available. Only process files you have the right and platform permission to acquire and use. You can register an existing file with `local_audio_path`.
 
 ## API
 
@@ -142,7 +153,7 @@ Search only retrieves public metadata; it does not download video or audio. Proc
 - `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry`.
 - `DELETE /api/jobs/finished?confirm=true` — delete only completed, failed, and cancelled jobs.
 - `GET /api/settings` — saved model/device preferences and installed versions.
-- `PUT /api/settings` — save `{"model_name": "melband-roformer-kim-vocals", "device": "auto"}` for the next separation.
+- `PUT /api/settings` — save `{"engine": "uvr6", "method": "mdx", "model_name": "UVR-MDX-NET Inst HQ 5", "device": "auto"}` for the next separation.
 - `WS /api/jobs/{id}/progress`.
 
 Storage uses `storage/recordings/{recording_id}/source`, `normalized`, `vocals`, `instrumentals`, `temporary`, and `metadata.json`. Settings are stored in `storage/settings.json`.
@@ -167,13 +178,13 @@ npm run build
 
 ### Manual real-model test
 
-After installing `requirements-ml.txt` and ensuring enough disk space:
+After installing the selected engine, run from the project root on Linux or macOS.
 
 ```bash
-MELBAND_DEVICE=cuda:0 python scripts/test_real_separation.py
+.venv/bin/python scripts/test_real_separation.py
 ```
 
-Use `MELBAND_DEVICE=cpu` for CPU. This opt-in test generates a small local fixture, runs the actual session, and probes both output stems. It may download the checkpoint on first use.
+This test generates one second of silence, runs the selected engine and probes both output stems. The optional MelBand engine may download its checkpoint on first use.
 
 ## Later phases
 

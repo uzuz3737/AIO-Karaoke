@@ -1,5 +1,7 @@
 "use client";
 
+import YouTubePreview from "./YouTubePreview";
+
 import type { FormEvent } from "react";
 import {
   formatDuration,
@@ -20,6 +22,7 @@ import SelectionBar from "./SelectionBar";
 interface SearchViewProps {
   query: string;
   onQueryChange: (value: string) => void;
+  pause: () => void;
   onSearch: (event: FormEvent) => void;
   searching: boolean;
   hasSearched: boolean;
@@ -41,6 +44,7 @@ interface SearchViewProps {
 export default function SearchView({
   query,
   onQueryChange,
+  pause,
   onSearch,
   searching,
   hasSearched,
@@ -251,6 +255,7 @@ export default function SearchView({
                       <h3 className="result-title">{result.title}</h3>
                       <p className="result-channel">{result.channel || "YouTube"}</p>
                       <div className="result-actions">
+                        <YouTubePreview url={result.url} title={result.title} pause={pause} />
                         {existing && ready ? (
                           <button
                             type="button"

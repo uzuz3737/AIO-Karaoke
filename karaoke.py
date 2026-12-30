@@ -13,7 +13,7 @@ import tarfile
 import venv
 import zipfile
 
-from scripts import local_tools
+from scripts import local_tools, uvr_install
 
 ROOT = Path(__file__).resolve().parent
 ENV = ROOT / ".venv"
@@ -31,13 +31,10 @@ def doctor():
         print(name, path or "missing or incompatible")
     if not all(paths.values()):
         print("Repair missing tools with: python karaoke.py doctor --fix")
-    bundled = ROOT / "engines/uvr6" / ("UVR_CLI.exe" if os.name == "nt" else "UVR_CLI")
-    uvr = (
-        os.getenv("UVR_PYTHON")
-        or os.getenv("UVR_CLI")
-        or (str(bundled) if bundled.is_file() else "UVR_CLI")
-    )
-    print("UVR 6 (optional)", shutil.which(uvr) or "not configured")
+    uvr = uvr_install.command()
+    print("UVR 6", shutil.which(uvr[0]) or "missing, run karaoke.py install")
+    if models := os.getenv("UVR_MODELS_DIR"):
+        print("UVR models", models)
     print("MelBand models", os.environ["MELBAND_MODELS_DIR"])
     print("Python environment", PYTHON.is_file(), "Static UI", UI.is_file())
     print("Free space (GiB)", shutil.disk_usage(ROOT).free // 2**30)
@@ -79,6 +76,9 @@ def main():
         type=parse_host,
         help="Bind address (default 127.0.0.1). Use 0.0.0.0 for all IPv4 interfaces on a trusted network.",
     )
+    parser.add_argument(
+        "--no-uvr", action="store_true", help="Skip the default UVR 6 and model installation"
+    )
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--open", action="store_true", help="Open the studio in the local browser")
     parser.add_argument("--fix", action="store_true", help="Install missing tools with doctor")
@@ -96,6 +96,8 @@ def main():
     if args.fix and args.command != "doctor":
         parser.error("--fix is for doctor. Setup and install already repair missing tools.")
     installing = args.command in ("setup", "install")
+    if args.no_uvr and not installing:
+        parser.error("Use --no-uvr with setup or install.")
     if args.local_tools and not (installing or args.fix):
         parser.error("Use --local-tools with setup, install or doctor --fix.")
     os.chdir(ROOT)
@@ -114,6 +116,13 @@ def main():
         doctor()
         return
     if installing:
+        if not args.no_uvr:
+            try:
+                uvr_install.ensure(ROOT)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                parser.error(
+                    f"UVR 6 setup failed: {exc}. Retry install or use --no-uvr for playback only."
+                )
         if not npm:
             parser.error("Install Node.js 22+ with npm to build the user interface.")
         if find_spec("ensurepip") is not None:

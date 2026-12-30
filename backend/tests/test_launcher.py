@@ -23,6 +23,7 @@ def launcher(monkeypatch, tmp_path):
     monkeypatch.setattr(karaoke.local_tools, "configure", Mock())
     monkeypatch.setattr(karaoke.local_tools, "ensure_tools", Mock(return_value="npm"))
     monkeypatch.setattr(karaoke.local_tools, "seed_pip", Mock())
+    monkeypatch.setattr(karaoke.uvr_install, "ensure", Mock())
     monkeypatch.setattr(karaoke.venv, "create", Mock())
     monkeypatch.setattr(karaoke, "run", Mock())
     monkeypatch.setattr(karaoke, "start", Mock(return_value=0))
@@ -37,6 +38,7 @@ def test_setup_builds_and_launches(launcher, monkeypatch):
     assert pip.args[-1].name == "requirements-ml.txt"
     assert ci.args[:2] == ("npm", "ci")
     assert build.args == ("npm", "run", "build")
+    launcher.uvr_install.ensure.assert_called_once_with(launcher.ROOT)
     launcher.doctor.assert_called_once()
     args = launcher.start.call_args.args[0]
     assert args.host == "127.0.0.1" and args.port == 8100 and args.open
@@ -71,6 +73,7 @@ def test_normal_commands_never_download_tools(launcher, monkeypatch, command):
     monkeypatch.setattr(sys, "argv", ["karaoke.py", command])
     launcher.main()
     launcher.local_tools.ensure_tools.assert_not_called()
+    launcher.uvr_install.ensure.assert_not_called()
     launcher.run.assert_not_called()
 
 
@@ -133,3 +136,10 @@ def test_bad_host_stops_before_install(launcher, monkeypatch, host):
         launcher.main()
     launcher.local_tools.ensure_tools.assert_not_called()
     launcher.start.assert_not_called()
+
+
+def test_install_without_uvr(launcher, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["karaoke.py", "install", "--no-uvr"])
+    launcher.main()
+    launcher.uvr_install.ensure.assert_not_called()
+    launcher.run.assert_called()

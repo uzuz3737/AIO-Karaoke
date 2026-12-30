@@ -7,13 +7,13 @@ Run the launcher from the `AIO-Karaoke` folder. For cloning and first-time insta
 **Linux and macOS**
 
 ```text
-python3 karaoke.py [command] [--local-tools] [--fix] [--ml] [--host HOST] [--port PORT] [--open]
+python3 karaoke.py [command] [--local-tools] [--fix] [--no-uvr] [--ml] [--host HOST] [--port PORT] [--open]
 ```
 
 **Windows PowerShell**
 
 ```text
-py -3.12 karaoke.py [command] [--local-tools] [--fix] [--ml] [--host HOST] [--port PORT] [--open]
+py -3.12 karaoke.py [command] [--local-tools] [--fix] [--no-uvr] [--ml] [--host HOST] [--port PORT] [--open]
 ```
 
 Brackets mark optional arguments. Choose one command. Omitting the command runs `start`.
@@ -22,8 +22,8 @@ Brackets mark optional arguments. Choose one command. Omitting the command runs 
 
 | Command | What it does | Applicable flags |
 | --- | --- | --- |
-| `setup` | Installs missing tools and dependencies, builds the interface, runs diagnostics and starts the studio. | `--local-tools`, `--ml`, `--host HOST`, `--port PORT`, `--open` |
-| `install` | Installs missing tools, creates or reuses `.venv`, installs dependencies and builds the interface. Exits after the build. | `--local-tools`, `--ml` |
+| `setup` | Installs UVR 6, its default model, missing tools and dependencies, builds the interface, runs diagnostics and starts the studio. | `--local-tools`, `--no-uvr`, `--ml`, `--host HOST`, `--port PORT`, `--open` |
+| `install` | Installs UVR 6, its default model and missing tools, creates or reuses `.venv`, installs dependencies and builds the interface. Exits after the build. | `--local-tools`, `--no-uvr`, `--ml` |
 | `doctor` | Reports tool locations, Python environment and interface availability, and free disk space. | `--fix`, optionally with `--local-tools` |
 | `start` | Starts the installed studio using the existing environment and interface. | `--host HOST`, `--port PORT`, `--open` |
 
@@ -34,7 +34,8 @@ Brackets mark optional arguments. Choose one command. Omitting the command runs 
 | `-h`, `--help` | Off | Prints launcher help and exits. |
 | `--local-tools` | Off | Use project copies of Node.js, npm, FFmpeg and FFprobe even when the system already provides them. Reuses healthy local copies. |
 | `--fix` | Off | With `doctor`, install missing or broken tool pairs in `runtime/`. Skips the UI build and Python dependency installation. |
-| `--ml` | Off | Installs native MelBand dependencies. The first separation may download model weights. Install UVR 6 separately if you prefer that engine. |
+| `--no-uvr` | Off | Skip installation of UVR 6 and Inst HQ 5. Keeps existing engines and settings. |
+| `--ml` | Off | Also install native MelBand dependencies. Choose MelBand in Settings to use it. |
 | `--host HOST` | `127.0.0.1` | Bind to a local IP or hostname. Use `0.0.0.0` for all IPv4 interfaces or `::` for IPv6. Supply the port separately. |
 | `--port PORT` | `8000` | Selects a local port. Use an available integer from 1 through 65535. |
 | `--open` | Off | Asks the local browser to open the studio once the health check succeeds. Omit on headless systems. |
@@ -50,7 +51,8 @@ Each row is a separate task. Use the column for your system.
 | Repair missing tools | `python3 karaoke.py doctor --fix` | `py -3.12 karaoke.py doctor --fix` |
 | Install all four tools locally | `python3 karaoke.py doctor --fix --local-tools` | `py -3.12 karaoke.py doctor --fix --local-tools` |
 | Install and launch with local tools | `python3 karaoke.py setup --local-tools --open` | `py -3.12 karaoke.py setup --local-tools --open` |
-| Install and launch with MelBand | `python3 karaoke.py setup --ml --open` | `py -3.12 karaoke.py setup --ml --open` |
+| Install without UVR | `python3 karaoke.py install --no-uvr` | `py -3.12 karaoke.py install --no-uvr` |
+| Install both engines and launch | `python3 karaoke.py setup --ml --open` | `py -3.12 karaoke.py setup --ml --open` |
 | Add MelBand to an existing installation | `python3 karaoke.py install --ml` | `py -3.12 karaoke.py install --ml` |
 | Start without opening a browser | `python3 karaoke.py start` | `py -3.12 karaoke.py start` |
 | Open the studio on port 8100 | `python3 karaoke.py start --port 8100 --open` | `py -3.12 karaoke.py start --port 8100 --open` |

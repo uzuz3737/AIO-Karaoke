@@ -87,3 +87,26 @@ def test_ffmpeg_normalization(tmp_path: Path) -> None:
 def test_ffmpeg_rejects_missing_file(tmp_path: Path) -> None:
     with pytest.raises(AudioError):
         asyncio.run(AudioService().probe(tmp_path / "missing.wav"))
+
+
+def test_authorized_acquisition_only_requests_audio(tmp_path, monkeypatch):
+    import yt_dlp
+    from unittest.mock import MagicMock
+
+    from app.services import acquisition, storage
+
+    monkeypatch.setattr(storage, "STORAGE_DIR", tmp_path)
+    fake = MagicMock()
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", fake)
+
+    def download(urls):
+        assert urls == ["https://www.youtube.com/watch?v=testembed01"]
+        (storage.recording_dir(1) / "source/testembed01.audio.webm").write_bytes(b"fixture")
+
+    fake.return_value.__enter__.return_value.download.side_effect = download
+    service = acquisition.AcquisitionService()
+    source = service.download("https://youtu.be/testembed01", 1)
+    assert source.name == "testembed01.audio.webm"
+    assert fake.call_args.args[0]["format"] == "bestaudio"
+    assert service.download("https://youtu.be/testembed01", 1) == source
+    fake.assert_called_once()

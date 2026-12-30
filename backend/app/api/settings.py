@@ -7,6 +7,7 @@ from importlib.metadata import PackageNotFoundError, version
 from fastapi import APIRouter, HTTPException
 
 from ..schemas import SettingsUpdate
+from ..services.uvr import command as uvr_command
 from ..services.separation import load_settings, save_settings
 from ..services.storage import ROOT_DIR, STORAGE_DIR
 
@@ -51,6 +52,7 @@ def tool_version(tool: str) -> str:
 def system_info() -> dict[str, str]:
     return {
         "python": platform.python_version(),
+        "uvr6": "configured" if shutil.which(uvr_command()[0]) else "not-installed",
         "pytorch": package_version("torch"),
         "melband_roformer": package_version("melband-roformer-infer"),
         "fastapi": package_version("fastapi"),

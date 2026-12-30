@@ -1,5 +1,7 @@
 "use client";
 
+import YouTubePreview from "./YouTubePreview";
+
 import { useMemo, useState } from "react";
 import { formatDuration, isJobActive, isRecordingReady } from "../lib/format";
 import type { LibraryFilter, ProcessingJob, Recording } from "../types";
@@ -191,6 +193,7 @@ export default function LibraryView({
                 </button>
 
                 <div className="recording-row-meta">
+                  <YouTubePreview url={recording.source_url} title={recording.title} pause={player.pause} small />
                   {ready ? (
                     <>
                       <button

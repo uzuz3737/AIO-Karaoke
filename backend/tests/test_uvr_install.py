@@ -1,0 +1,78 @@
+import hashlib
+import os
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+
+@pytest.fixture
+def installer(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from scripts import uvr_install
+
+    monkeypatch.setattr(os, "environ", {"PATH": ""})
+    monkeypatch.setattr(
+        uvr_install.subprocess,
+        "run",
+        Mock(return_value=Mock(returncode=0, stdout=uvr_install.MODEL.encode() + b"  [known]")),
+    )
+    return uvr_install
+
+
+def test_install_and_reuse_managed_uvr(installer, tmp_path, monkeypatch):
+    python = installer.local_tools.managed_python(tmp_path)
+
+    def install(root, interpreter):
+        assert interpreter == python
+        python.parent.mkdir(parents=True)
+        python.touch()
+
+    package = Mock(side_effect=install)
+    model = Mock()
+    monkeypatch.setattr(installer, "install_package", package)
+    monkeypatch.setattr(installer, "ensure_model", model)
+    installer.ensure(tmp_path)
+    installer.ensure(tmp_path)
+    package.assert_called_once_with(tmp_path, python)
+    assert model.call_args.args[0] == tmp_path / "models/uvr6/MDX_Net_Models"
+    assert installer.command() == [str(python), "-m", "uvr6.cli"]
+    assert Path(os.environ["UVR_USER_DATA_DIR"]) == tmp_path / "runtime/uvr6"
+
+
+@pytest.mark.parametrize("name", ["UVR_CLI", "UVR_PYTHON"])
+def test_external_engine_is_preserved(installer, tmp_path, name):
+    os.environ[name] = "external"
+    installer.ensure(tmp_path)
+    assert installer.command()[0] == "external"
+    assert "UVR_MODELS_DIR" not in os.environ
+    assert not list(tmp_path.iterdir())
+
+
+def test_model_integrity(installer, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        installer,
+        "SPEC",
+        {
+            "model": {
+                "url": "https://example.org/fixture.onnx",
+                "sha256": hashlib.sha256(b"valid").hexdigest(),
+            }
+        },
+    )
+
+    def download(spec, folder):
+        path = folder / "fixture.onnx"
+        path.write_bytes(b"valid")
+        return path
+
+    fetch = Mock(side_effect=download)
+    monkeypatch.setattr(installer.local_tools, "fetch", fetch)
+    installer.ensure_model(tmp_path)
+    installer.ensure_model(tmp_path)
+    fetch.assert_called_once()
+    dest = tmp_path / "fixture.onnx"
+    dest.write_bytes(b"other")
+    with pytest.raises(ValueError, match="checksum"):
+        installer.ensure_model(tmp_path)
+    assert dest.read_bytes() == b"other"

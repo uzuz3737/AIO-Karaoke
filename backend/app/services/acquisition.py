@@ -37,8 +37,8 @@ class AcquisitionService:
                 progress(95)
 
         options = {
-            "format": "bestvideo+bestaudio/best",
-            "outtmpl": str(source_dir / "%(id)s.%(ext)s"),
+            "format": "bestaudio",
+            "outtmpl": str(source_dir / "%(id)s.audio.%(ext)s"),
             "noplaylist": True,
             "quiet": True,
             "no_warnings": True,
@@ -54,7 +54,7 @@ class AcquisitionService:
             self._remove_partial_files(source_dir)
             if should_cancel and should_cancel():
                 raise CancellationRequested("Download cancelled") from exc
-            raise AcquisitionError(f"Video/audio download failed: {exc}") from exc
+            raise AcquisitionError(f"Audio-only download failed: {exc}") from exc
 
         files = self._source_files(source_dir)
         if not files:

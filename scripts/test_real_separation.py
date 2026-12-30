@@ -1,4 +1,4 @@
-"""Manual opt-in test; install requirements-ml.txt and allow the checkpoint download first."""
+"""Manual opt-in test; run karaoke.py install for UVR 6 first."""
 
 import asyncio
 import shutil

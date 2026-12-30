@@ -17,7 +17,8 @@ from .errors import CancellationRequested, SeparationError
 from .uvr import UVR
 from .storage import ROOT_DIR, STORAGE_DIR, atomic_write_json
 
-DEFAULT_MODEL = "melband-roformer-kim-vocals"
+DEFAULT_MODEL = "UVR-MDX-NET Inst HQ 5"
+MELBAND_MODEL = "melband-roformer-kim-vocals"
 SETTINGS_PATH = STORAGE_DIR / "settings.json"
 ProgressCallback = Callable[[dict[str, Any]], None]
 _session: Any = None
@@ -48,18 +49,23 @@ def load_settings() -> dict[str, str]:
         data = {}
     if not isinstance(data, dict):
         data = {}
+    # Pre-engine settings files and explicit MelBand configuration keep their backend.
+    legacy = data.get("model_name") or os.getenv("MELBAND_MODEL") or os.getenv("MELBAND_DEVICE")
+    engine = data.get("engine", "native" if legacy else "uvr6")
+    model = (os.getenv("MELBAND_MODEL") or MELBAND_MODEL) if engine == "native" else DEFAULT_MODEL
+    device = os.getenv("MELBAND_DEVICE") if engine == "native" else None
     try:
         return validate_settings(
-            data.get("model_name") or os.getenv("MELBAND_MODEL") or DEFAULT_MODEL,
-            data.get("device") or os.getenv("MELBAND_DEVICE") or "auto",
-            data.get("engine", "native"),
+            data.get("model_name") or model,
+            data.get("device") or device or "auto",
+            engine,
             data.get("method", "mdx"),
         )
     except ValueError:
         return validate_settings(DEFAULT_MODEL, "auto")
 
 
-def validate_settings(model_name, device, engine="native", method="mdx"):
+def validate_settings(model_name, device, engine="uvr6", method="mdx"):
     if engine not in ("native", "uvr6") or method not in ("mdx", "vr"):
         raise ValueError("Unknown separation engine or method")
     if engine == "uvr6":
@@ -77,7 +83,7 @@ def validate_settings(model_name, device, engine="native", method="mdx"):
     return dict(engine=engine, method=method, model_name=model_name, device=device)
 
 
-def save_settings(model_name: str, device: str, engine="native", method="mdx") -> dict[str, str]:
+def save_settings(model_name: str, device: str, engine="uvr6", method="mdx") -> dict[str, str]:
     settings = validate_settings(model_name, device, engine, method)
     atomic_write_json(SETTINGS_PATH, settings)
     return settings

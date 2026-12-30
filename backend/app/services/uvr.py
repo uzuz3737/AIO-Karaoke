@@ -12,11 +12,18 @@ from .storage import ROOT_DIR
 
 def command() -> list[str]:
     if interpreter := os.environ.get("UVR_PYTHON"):
+        if Path(interpreter).is_relative_to(ROOT_DIR / "engines/uvr6/.venv"):
+            return [interpreter, str(ROOT_DIR / "scripts/uvr_cli.py")]
         return [interpreter, "-m", "uvr6.cli"]
     if binary := os.environ.get("UVR_CLI"):
         return [binary]
     bundled = ROOT_DIR / "engines/uvr6" / ("UVR_CLI.exe" if os.name == "nt" else "UVR_CLI")
-    return [str(bundled)] if bundled.is_file() else [shutil.which("UVR_CLI") or "UVR_CLI"]
+    if bundled.is_file():
+        return [str(bundled)]
+    python = ROOT_DIR / "engines/uvr6/.venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if python.is_file():
+        return [str(python), str(ROOT_DIR / "scripts/uvr_cli.py")]
+    return [shutil.which("UVR_CLI") or "UVR_CLI"]
 
 
 class UVR:
@@ -73,7 +80,7 @@ class UVR:
                 raise
             except OSError as exc:
                 raise SeparationError(
-                    "Could not start UVR 6. Check UVR_CLI or UVR_PYTHON."
+                    "Could not start UVR 6. Run karaoke.py install or check UVR_CLI and UVR_PYTHON."
                 ) from exc
             finally:
                 self.process = None

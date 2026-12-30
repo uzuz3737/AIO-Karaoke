@@ -1,5 +1,7 @@
 "use client";
 
+import YouTubePreview from "./YouTubePreview";
+
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Playback } from "../hooks/usePlayback";
 import { api } from "../lib/api";
@@ -42,7 +44,8 @@ function Deck({
   failed: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const [video, setVideo] = useState(!!r.local_audio_path);
+  const audioOnly = r.source_url && r.local_audio_path?.match(/\.audio\.\w+$/);
+  const [video, setVideo] = useState(!!r.local_audio_path && !audioOnly);
   const [broken, setBroken] = useState(false);
   const [missing, setMissing] = useState<AudioMode[]>([]);
   const unavailable = broken || missing.includes(mode);
@@ -244,7 +247,7 @@ export default function KaraokePlayer({ player: p, mini, onLibrary, onQueue, rep
         e.ctrlKey ||
         e.altKey ||
         e.repeat ||
-        (e.target as HTMLElement)?.closest("input,textarea,select,button,[contenteditable]")
+        (e.target as HTMLElement)?.closest("dialog,input,textarea,select,button,[contenteditable]")
       )
         return;
       if (e.code === "Space") {
@@ -414,6 +417,7 @@ export default function KaraokePlayer({ player: p, mini, onLibrary, onQueue, rep
               />
             </label>
           )}
+          <YouTubePreview url={r.source_url} title={r.title} pause={p.pause} />
           <button className="btn btn-secondary btn-sm" onClick={openTV}>
             TV display ↗
           </button>

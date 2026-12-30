@@ -44,10 +44,28 @@ def configure(root):
         "MELBAND_MODELS_DIR": root / "models/melband",
     }.items():
         os.environ.setdefault(key, str(path))
-    # Keep external UVR installations on their existing model library.
-    bundled = root / "engines/uvr6" / ("UVR_CLI.exe" if WINDOWS else "UVR_CLI")
-    if bundled.is_file() and not any(os.getenv(k) for k in ("UVR_CLI", "UVR_PYTHON")):
-        os.environ.setdefault("UVR_MODELS_DIR", str(root / "models/uvr6"))
+    configure_uvr(root)
+
+
+def managed_python(root):
+    return root / "engines/uvr6/.venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def configure_uvr(root):
+    """Explicit overrides and a bundled CLI take priority over a managed interpreter."""
+    python = managed_python(root)
+    bundled = root / "engines/uvr6" / ("UVR_CLI.exe" if os.name == "nt" else "UVR_CLI")
+    if os.getenv("UVR_PYTHON") or os.getenv("UVR_CLI"):
+        if os.getenv("UVR_PYTHON") != str(python):
+            return
+    elif bundled.is_file():
+        os.environ["UVR_CLI"] = str(bundled)
+    elif python.is_file():
+        os.environ["UVR_PYTHON"] = str(python)
+    else:
+        return
+    os.environ.setdefault("UVR_MODELS_DIR", str(root / "models/uvr6"))
+    os.environ.setdefault("UVR_USER_DATA_DIR", str(root / "runtime/uvr6"))
 
 
 def fetch(record, directory):

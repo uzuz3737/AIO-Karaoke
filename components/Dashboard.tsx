@@ -402,6 +402,7 @@ export default function Dashboard() {
 
           {activeView === "discover" && (
             <SearchView
+              pause={player.pause}
               query={query}
               onQueryChange={setQuery}
               onSearch={handleSearchSubmit}

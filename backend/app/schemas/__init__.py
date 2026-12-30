@@ -47,7 +47,7 @@ class ProcessRequest(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
-    engine: str = "native"
+    engine: str = "uvr6"
     method: str = "mdx"
     model_name: str = Field(min_length=3, max_length=101)
     device: str = Field(min_length=1, max_length=20)

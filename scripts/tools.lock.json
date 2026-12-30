@@ -59,6 +59,16 @@
     "sha256": "9655943313a94722b7774661c21049070f6bbb0a1516bf02f7c8d5d9201514cd",
     "url": "https://files.pythonhosted.org/packages/44/3c/d717024885424591d5376220b5e836c2d5293ce2011523c9de23ff7bf068/pip-25.3-py3-none-any.whl"
   },
+  "uvr6": {
+    "model": {
+      "sha256": "811cb24095d865763752310848b7ec86aeede0626cb05749ab35350e46897000",
+      "url": "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_HQ_5.onnx"
+    },
+    "source": {
+      "sha256": "f956ed1ee9f62ed8b97ddd78d0c4b32f44651fe6b99879442058a413e5d05d5a",
+      "url": "https://codeload.github.com/Anjok07/ultimatevocalremovergui/zip/refs/tags/v6.0.3"
+    }
+  },
   "win32-arm64": {
     "ffmpeg": {
       "sha256": "9a037451895b21fbfe839d7c95ec2cb314d57ad2a682126b160f1feb1cbf432f",

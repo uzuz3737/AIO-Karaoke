@@ -126,7 +126,7 @@ export default function SelectionBar({
                 </span>
                 <span className="permission-copy">
                   I confirm I have permission to download this recording&apos;s
-                  video and audio for local processing.
+                  audio for local processing. No video will be saved.
                 </span>
               </label>
             ) : (

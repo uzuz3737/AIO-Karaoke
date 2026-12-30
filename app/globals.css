@@ -1023,10 +1023,57 @@ button:disabled {
 .result-actions {
   margin-top: auto;
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .result-actions .btn {
+  flex: 1 0 auto;
+}
+
+.youtube-preview {
+  margin: auto;
+  padding: 0;
+  width: min(90vw, 880px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.youtube-preview::backdrop {
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.youtube-preview iframe {
+  display: block;
   width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 200px;
+  border: 0;
+  background: black;
+}
+
+.youtube-preview header,
+.youtube-preview footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  font-size: 14px;
+  white-space: normal;
+}
+
+.youtube-preview footer {
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.youtube-preview footer a {
+  color: var(--accent);
 }
 
 /* =========================================================
@@ -1724,6 +1771,8 @@ button:disabled {
 
 .recording-row-meta {
   display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;

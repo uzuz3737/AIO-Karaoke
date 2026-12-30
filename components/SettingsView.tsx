@@ -23,7 +23,8 @@ const CORE_INFO: Array<[string, string]> = [
 ];
 
 const STACK_INFO: Array<[string, string]> = [
-  ["pytorch", "PyTorch"],
+  ["uvr6", "UVR 6 CLI"],
+  ["pytorch", "MelBand PyTorch"],
   ["melband_roformer", "MelBand RoFormer"],
   ["yt_dlp", "yt-dlp"],
   ["fastapi", "FastAPI"],
@@ -48,7 +49,7 @@ export default function SettingsView({
   onAllRecordingsCleared,
 }: SettingsViewProps) {
   const [data, setData] = useState<SettingsData | null>(null);
-  const [engine, setEngine] = useState("native");
+  const [engine, setEngine] = useState("uvr6");
   const [method, setMethod] = useState("mdx");
   const [modelName, setModelName] = useState("");
   const [device, setDevice] = useState("auto");
@@ -204,18 +205,19 @@ export default function SettingsView({
                 value={engine}
                 onChange={(e) => {
                   setEngine(e.target.value);
+                  setMethod(e.target.value === data.engine ? data.method : "mdx");
                   setDevice("auto");
                   setModelName(
                     e.target.value === data.engine
                       ? data.model_name
                       : e.target.value === "native"
                         ? "melband-roformer-kim-vocals"
-                        : "MB-Roformer-Inst-v1-E",
+                        : "UVR-MDX-NET Inst HQ 5",
                   );
                 }}
               >
+                <option value="uvr6">UVR 6 CLI (default)</option>
                 <option value="native">MelBand RoFormer</option>
-                <option value="uvr6">UVR 6 CLI</option>
               </select>
               {engine === "uvr6" && (
                 <>
@@ -230,7 +232,9 @@ export default function SettingsView({
                     <option value="vr">VR</option>
                   </select>
                   <p className="panel-subtitle">
-                    Install UVR separately. Use the exact name from UVR_CLI list-models.
+                    {data.info.uvr6 === "not-installed"
+                      ? "Run karaoke.py install to set up UVR 6."
+                      : "Setup includes UVR-MDX-NET Inst HQ 5 for MDX. Other models must be installed separately."}
                   </p>
                 </>
               )}
