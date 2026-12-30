@@ -4,6 +4,8 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { formatCompactVersion } from "../lib/format";
 import type { SettingsData } from "../types";
+import Models from "./Models";
+import type { Playback } from "../hooks/usePlayback";
 import ConfirmButton from "./ConfirmButton";
 import { AlertIcon, CheckIcon, CpuIcon, RefreshIcon } from "./Icons";
 
@@ -34,6 +36,7 @@ const STACK_INFO: Array<[string, string]> = [
 ];
 
 interface SettingsViewProps {
+  player: Playback;
   finishedJobCount: number;
   recordingCount: number;
   activeJobCount: number;
@@ -42,12 +45,14 @@ interface SettingsViewProps {
 }
 
 export default function SettingsView({
+  player,
   finishedJobCount,
   recordingCount,
   activeJobCount,
   onRefreshDashboard,
   onAllRecordingsCleared,
 }: SettingsViewProps) {
+  const [tab, setTab] = useState("Separation");
   const [data, setData] = useState<SettingsData | null>(null);
   const [engine, setEngine] = useState("uvr6");
   const [method, setMethod] = useState("mdx");
@@ -171,6 +176,71 @@ export default function SettingsView({
 
   return (
     <div className="view-stack">
+      <div className="tabs">
+        {["Separation", "Models", "Playback", "Storage", "System"].map((t) => (
+          <button
+            key={t}
+            aria-pressed={tab === t}
+            onClick={() => {
+              setTab(t);
+              setMessage("");
+              setError("");
+            }}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+      {tab === "Playback" && (
+        <section className="panel">
+          <h2>Playback</h2>
+          <p className="panel-subtitle">
+            Queue changes are saved automatically. Use the mixer in the player to adjust stems and
+            local video timing.
+          </p>
+          <div className="row-tools">
+            <label>
+              Countdown
+              <select
+                disabled={!player.ready}
+                value={player.session.countdown}
+                onChange={(e) => player.update({ countdown: +e.target.value })}
+              >
+                {[0, 3, 5, 10].map((n) => (
+                  <option value={n} key={n}>
+                    {n ? n + " seconds" : "Off"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Repeat
+              <select
+                disabled={!player.ready}
+                value={player.session.repeat}
+                onChange={(e) => player.update({ repeat: e.target.value as "one" | "all" | "off" })}
+              >
+                <option value="off">Off</option>
+                <option value="one">Song</option>
+                <option value="all">Queue</option>
+              </select>
+            </label>
+          </div>
+        </section>
+      )}
+      {tab === "Models" && (
+        <Models
+          active={data.engine === "uvr6" && data.method === "mdx" ? data.model_name : ""}
+          choose={(name) => {
+            setEngine("uvr6");
+            setMethod("mdx");
+            setModelName(name);
+            setDevice("auto");
+            setTab("Separation");
+          }}
+        />
+      )}
+
       {error && (
         <div className="notice notice-error" role="alert">
           <AlertIcon size={16} />
@@ -184,7 +254,7 @@ export default function SettingsView({
         </div>
       )}
 
-      <div className="settings-grid">
+      {tab === "Separation" && (
         <section className="panel">
           <div className="panel-header">
             <div>
@@ -234,7 +304,7 @@ export default function SettingsView({
                   <p className="panel-subtitle">
                     {data.info.uvr6 === "not-installed"
                       ? "Run karaoke.py install to set up UVR 6."
-                      : "Setup includes UVR-MDX-NET Inst HQ 5 for MDX. Other models must be installed separately."}
+                      : "Open Models to verify or install project-managed MDX weights."}
                   </p>
                 </>
               )}
@@ -298,7 +368,9 @@ export default function SettingsView({
             </div>
           </form>
         </section>
+      )}
 
+      {tab === "Storage" && (
         <section className="panel settings-side-card">
           <div className="panel-header">
             <div>
@@ -352,66 +424,68 @@ export default function SettingsView({
             </div>
           </div>
         </section>
-      </div>
+      )}
 
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h2>Environment diagnostics</h2>
-            <p className="panel-subtitle">
-              Installed runtimes and libraries detected on this machine.
-            </p>
-          </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load()}>
-            <RefreshIcon size={14} />
-            <span>Re-check</span>
-          </button>
-        </div>
-
-        <div className="diagnostics-columns">
-          <div>
-            <h3 className="diagnostics-heading">Core tools &amp; frontend</h3>
-            <dl className="diagnostics-list">
-              {CORE_INFO.map(([key, label]) => {
-                const raw = data.info[key];
-                const missing = raw === "not-installed";
-                return (
-                  <div key={key} className="diagnostics-row" title={raw}>
-                    <dt>
-                      <span className={missing ? "diag-dot missing" : "diag-dot ok"} />
-                      <span>{label}</span>
-                    </dt>
-                    <dd className={missing ? "mono missing" : "mono"}>
-                      {formatCompactVersion(raw)}
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
+      {tab === "System" && (
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <h2>Environment diagnostics</h2>
+              <p className="panel-subtitle">
+                Installed runtimes and libraries detected on this machine.
+              </p>
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load()}>
+              <RefreshIcon size={14} />
+              <span>Re-check</span>
+            </button>
           </div>
 
-          <div>
-            <h3 className="diagnostics-heading">Backend &amp; ML stack</h3>
-            <dl className="diagnostics-list">
-              {STACK_INFO.map(([key, label]) => {
-                const raw = data.info[key];
-                const missing = raw === "not-installed";
-                return (
-                  <div key={key} className="diagnostics-row" title={raw}>
-                    <dt>
-                      <span className={missing ? "diag-dot missing" : "diag-dot ok"} />
-                      <span>{label}</span>
-                    </dt>
-                    <dd className={missing ? "mono missing" : "mono"}>
-                      {formatCompactVersion(raw)}
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
+          <div className="diagnostics-columns">
+            <div>
+              <h3 className="diagnostics-heading">Core tools &amp; frontend</h3>
+              <dl className="diagnostics-list">
+                {CORE_INFO.map(([key, label]) => {
+                  const raw = data.info[key];
+                  const missing = raw === "not-installed";
+                  return (
+                    <div key={key} className="diagnostics-row" title={raw}>
+                      <dt>
+                        <span className={missing ? "diag-dot missing" : "diag-dot ok"} />
+                        <span>{label}</span>
+                      </dt>
+                      <dd className={missing ? "mono missing" : "mono"}>
+                        {formatCompactVersion(raw)}
+                      </dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </div>
+
+            <div>
+              <h3 className="diagnostics-heading">Backend &amp; ML stack</h3>
+              <dl className="diagnostics-list">
+                {STACK_INFO.map(([key, label]) => {
+                  const raw = data.info[key];
+                  const missing = raw === "not-installed";
+                  return (
+                    <div key={key} className="diagnostics-row" title={raw}>
+                      <dt>
+                        <span className={missing ? "diag-dot missing" : "diag-dot ok"} />
+                        <span>{label}</span>
+                      </dt>
+                      <dd className={missing ? "mono missing" : "mono"}>
+                        {formatCompactVersion(raw)}
+                      </dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 }

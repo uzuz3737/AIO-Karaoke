@@ -1,5 +1,15 @@
 "use client";
 
+import {
+  Music2,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  Tv,
+  Expand,
+  ChevronDown,
+} from "lucide-react";
+import Modal from "./Modal";
 import YouTubePreview from "./YouTubePreview";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -12,7 +22,7 @@ import { MaximizeIcon, MicIcon, PauseIcon, PlayIcon, VolumeIcon, VolumeMuteIcon 
 type Props = {
   player: Playback;
   mini: boolean;
-  onLibrary: () => void;
+  onToggleStage: () => void;
   onQueue: () => void;
   report: (message: string) => void;
 };
@@ -27,6 +37,8 @@ function Deck({
   mode,
   volume,
   guide,
+  backing,
+  offset,
   onTime,
   onEnd,
   blocked,
@@ -38,6 +50,8 @@ function Deck({
   mode: AudioMode;
   volume: number;
   guide: number;
+  backing: number;
+  offset: number;
   onTime: (n: number) => void;
   onEnd: () => void;
   blocked: () => void;
@@ -81,7 +95,7 @@ function Deck({
     if (!active) return;
     const [music, full, vocals] = root.current!.querySelectorAll("audio");
     const gains = [
-      mode === "instrumental" ? 1 : 0,
+      mode === "instrumental" ? backing : 0,
       mode === "full" ? 1 : 0,
       mode === "vocals" ? 1 : mode === "instrumental" ? guide : 0,
     ];
@@ -89,14 +103,25 @@ function Deck({
       el.volume = volume * gains[i];
       el.muted = !volume || !gains[i];
     });
-  }, [active, volume, guide, mode]);
+  }, [active, volume, guide, mode, backing]);
+  useEffect(() => {
+    if (!active) return;
+    const v = root.current?.querySelector("video"),
+      clock = root.current?.querySelector("audio");
+    if (v?.readyState && clock) v.currentTime = Math.max(0, clock.currentTime + offset / 1000);
+  }, [active, offset]);
   function sync(clock: HTMLAudioElement, force = false) {
     if (!active) return;
     onTime(clock.currentTime);
     root.current?.querySelectorAll<HTMLMediaElement>("audio,video").forEach((el) => {
       if (el === clock || el.error || !el.readyState) return;
-      if (force || Math.abs(el.currentTime - clock.currentTime) > 0.1)
-        el.currentTime = clock.currentTime;
+      const target = clock.currentTime + (el.tagName === "VIDEO" ? offset / 1000 : 0);
+      if (target < 0) {
+        el.pause();
+        el.currentTime = 0;
+        return;
+      }
+      if (force || Math.abs(el.currentTime - target) > 0.1) el.currentTime = target;
       if (!clock.paused && !el.ended && el.paused) void el.play().catch(() => {});
     });
   }
@@ -162,11 +187,20 @@ function Deck({
   );
 }
 
-export default function KaraokePlayer({ player: p, mini, onLibrary, onQueue, report }: Props) {
+export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue, report }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<AudioMode>("instrumental");
   const [volume, setVolume] = useState(0.9);
   const [guide, setGuide] = useState(0);
+  const [backing, setBacking] = useState(1);
+  const [offset, setOffset] = useState(0);
+  const [mix, setMix] = useState(false);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const changed = () => setFull(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
   const [muted, setMuted] = useState(false);
   const [time, setTime] = useState(0);
   const tv = useRef<Window | null>(null);
@@ -243,6 +277,7 @@ export default function KaraokePlayer({ player: p, mini, onLibrary, onQueue, rep
     if (!r) return;
     function keys(e: KeyboardEvent) {
       if (
+        document.querySelector("dialog[open]") ||
         e.metaKey ||
         e.ctrlKey ||
         e.altKey ||
@@ -260,95 +295,122 @@ export default function KaraokePlayer({ player: p, mini, onLibrary, onQueue, rep
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
   });
-  if (!r) return null;
+  const compact = mini && !full;
+  const switcher = (
+    <div className="stem-switcher">
+      {(Object.keys(modes) as AudioMode[]).map((key) => (
+        <button
+          key={key}
+          className={"stem-pill" + (mode === key ? " active" : "")}
+          aria-pressed={mode === key}
+          onClick={() => setMode(key)}
+        >
+          {modes[key]}
+        </button>
+      ))}
+    </div>
+  );
   return (
-    <div ref={root} className={"studio-player" + (mini ? " mini" : "")}>
-      <div className="stage-viewport" onClick={p.toggle}>
-        {[r, p.next].map(
-          (song, i) =>
-            song && (
-              <Deck
-                key={[p.turn + i, song.id].join("-")}
-                recording={song}
-                active={!i}
-                playing={p.playing}
-                mode={mode}
-                volume={muted ? 0 : volume}
-                guide={guide}
-                onTime={setTime}
-                onEnd={() => p.advance("ended")}
-                failed={() => {
-                  report("Cannot play " + song.title + ". Check the selected stem.");
-                  p.advance("error");
-                }}
-                blocked={() => {
-                  p.pause();
-                  report("Press play to allow playback in this browser.");
-                }}
-              />
-            ),
-        )}
-        <div className="stage-top-overlay">
-          <span className="pill pill-stage">
-            {p.delay ? "Starting in " + p.delay : modes[mode]}
-          </span>
+    <div ref={root} className={"studio-player" + (compact ? " mini" : "")}>
+      {r && (
+        <div className="stage-viewport" onClick={p.toggle}>
+          {[r, p.next].map(
+            (song, i) =>
+              song && (
+                <Deck
+                  key={[p.turn + i, song.id].join("-")}
+                  recording={song}
+                  active={!i}
+                  playing={p.playing}
+                  mode={mode}
+                  volume={muted ? 0 : volume}
+                  guide={guide}
+                  backing={backing}
+                  offset={offset}
+                  onTime={setTime}
+                  onEnd={() => p.advance("ended")}
+                  failed={() => {
+                    report("Cannot play " + song.title + ". Check the selected stem.");
+                    p.advance("error");
+                  }}
+                  blocked={() => {
+                    p.pause();
+                    report("Press play to allow playback in this browser.");
+                  }}
+                />
+              ),
+          )}
+          <div className="stage-top-overlay">
+            <span className="pill pill-stage">
+              {p.delay ? "Starting in " + p.delay : modes[mode]}
+            </span>
+          </div>
         </div>
-      </div>
-      <div className="stage-controls">
-        <div className="stage-meta-row">
-          <button className="stage-track-info title-link" onClick={onLibrary}>
-            <h2>{r.title}</h2>
-            <p>{[singer, r.artist, formatAudioSpec(r)].filter(Boolean).join(" · ")}</p>
+      )}
+      {!compact && r && (
+        <div className="stage-actions row-tools">
+          {switcher}
+          <button className="btn btn-secondary btn-sm" onClick={full ? fullscreen : onToggleStage}>
+            <ChevronDown size={16} />
+            {full ? "Exit fullscreen" : "Minimize"}
           </button>
-          <button className="btn btn-secondary btn-sm upcoming" onClick={onQueue}>
-            {p.delay
-              ? "Starting in " + p.delay
-              : p.next
-                ? "Next · " + [next?.singer, p.next.title].filter(Boolean).join(" · ")
-                : "Up next"}
-          </button>
-        </div>
-        <div className="scrubber-row">
-          <span className="timecode mono">{formatDuration(time)}</span>
-          <input
-            type="range"
-            className="scrubber"
-            min={0}
-            max={duration}
-            value={Math.min(time, duration)}
-            step=".1"
-            aria-label="Seek position"
-            style={
-              { "--fill": (duration ? (time / duration) * 100 : 0) + "%" } as React.CSSProperties
-            }
-            onChange={(e) => {
-              const target = Number(e.target.value);
-              setTime(target);
-              root.current
-                ?.querySelectorAll<HTMLMediaElement>(
-                  '[data-active="true"] audio,[data-active="true"] video',
-                )
-                .forEach((el) => {
-                  if (el.readyState) el.currentTime = target;
-                });
+          <button
+            className="btn btn-secondary btn-sm upcoming"
+            onClick={() => {
+              if (full) fullscreen();
+              onQueue();
             }}
-          />
-          <span className="timecode mono">{formatDuration(duration)}</span>
+          >
+            {p.next
+              ? "Next · " + [next?.singer, p.next.title].filter(Boolean).join(" · ")
+              : "Up next"}
+          </button>
+          <YouTubePreview url={r.source_url} title={r.title} pause={p.pause} />
+          <button className="btn btn-secondary btn-sm" onClick={openTV}>
+            <Tv size={15} />
+            TV display
+          </button>
+          <button className="icon-btn" aria-label="Fullscreen" onClick={fullscreen}>
+            <MaximizeIcon size={18} />
+          </button>
         </div>
-        <div className="transport-row">
-          <div className="transport-left">
+      )}
+      <div className="bar">
+        <button
+          className="playing-info"
+          disabled={!r}
+          onClick={full ? fullscreen : onToggleStage}
+          title={compact ? "Open stage" : "Minimize"}
+        >
+          <span className="cover">
+            {r?.thumbnail_url ? <img src={r.thumbnail_url} alt="" /> : <Music2 size={22} />}
+          </span>
+          <span className="song-copy">
+            <strong>{r?.title ?? "No song selected"}</strong>
+            <span>
+              {p.delay
+                ? "Starting in " + p.delay
+                : r
+                  ? [singer, r.artist || modes[mode]].filter(Boolean).join(" · ")
+                  : "Choose a song to begin"}
+            </span>
+          </span>
+        </button>
+        <div className="transport">
+          <div className="buttons">
             <button
               className="icon-btn"
               aria-label="Previous song"
               disabled={!p.session.history.length}
               onClick={p.previous}
             >
-              |◀
+              <SkipBack fill="currentColor" size={17} />
             </button>
             <button
               className="play-button"
+              disabled={!r && !p.next}
               aria-label={p.playing ? "Pause playback" : "Start playback"}
-              onClick={p.toggle}
+              onClick={() => (r ? p.toggle() : p.advance())}
             >
               {p.playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
             </button>
@@ -358,71 +420,156 @@ export default function KaraokePlayer({ player: p, mini, onLibrary, onQueue, rep
               disabled={!p.next}
               onClick={() => p.advance()}
             >
-              ▶|
+              <SkipForward fill="currentColor" size={17} />
             </button>
-            <div className="volume-control">
-              <button
-                className="icon-btn"
-                aria-label={muted ? "Unmute" : "Mute"}
-                onClick={() => setMuted(!muted)}
-              >
-                {muted ? <VolumeMuteIcon size={16} /> : <VolumeIcon size={16} />}
-              </button>
-              <input
-                className="volume-slider"
-                type="range"
-                min="0"
-                max="1"
-                step=".01"
-                aria-label="Volume"
-                value={muted ? 0 : volume}
-                style={{ "--fill": (muted ? 0 : volume * 100) + "%" } as React.CSSProperties}
-                onChange={(e) => {
-                  setVolume(+e.target.value);
-                  setMuted(false);
-                }}
-              />
-            </div>
           </div>
-          <div className="transport-right">
-            <div className="stem-switcher">
-              {(Object.keys(modes) as AudioMode[]).map((key) => (
-                <button
-                  key={key}
-                  className={"stem-pill" + (mode === key ? " active" : "")}
-                  aria-pressed={mode === key}
-                  onClick={() => setMode(key)}
-                >
-                  {modes[key]}
-                </button>
-              ))}
-            </div>
-            <button className="icon-btn" aria-label="Fullscreen" onClick={fullscreen}>
-              <MaximizeIcon size={16} />
-            </button>
+          <div className="scrubber-row">
+            <span className="timecode mono">{formatDuration(time)}</span>
+            <input
+              type="range"
+              className="scrubber"
+              min={0}
+              max={duration}
+              value={Math.min(time, duration)}
+              step=".1"
+              disabled={!duration}
+              aria-label="Seek position"
+              style={
+                { "--fill": (duration ? (time / duration) * 100 : 0) + "%" } as React.CSSProperties
+              }
+              onChange={(e) => {
+                const target = Number(e.target.value);
+                setTime(target);
+                root.current
+                  ?.querySelectorAll<HTMLMediaElement>(
+                    '[data-active="true"] audio,[data-active="true"] video',
+                  )
+                  .forEach((el) => {
+                    if (el.readyState)
+                      el.currentTime = Math.max(
+                        0,
+                        target + (el.tagName === "VIDEO" ? offset / 1000 : 0),
+                      );
+                  });
+              }}
+            />
+            <span className="timecode mono">{formatDuration(duration)}</span>
           </div>
         </div>
-        <div className="row-tools stage-extras">
-          {mode === "instrumental" && (
-            <label>
-              Guide {Math.round(guide * 100)}%{" "}
-              <input
-                aria-label="Guide vocal level"
-                type="range"
-                min="0"
-                max="1"
-                step=".01"
-                value={guide}
-                onChange={(e) => setGuide(+e.target.value)}
-              />
-            </label>
-          )}
-          <YouTubePreview url={r.source_url} title={r.title} pause={p.pause} />
-          <button className="btn btn-secondary btn-sm" onClick={openTV}>
-            TV display ↗
+        <div className="bar-tools">
+          <div className="volume-control">
+            <button
+              className="icon-btn"
+              aria-label={muted ? "Unmute" : "Mute"}
+              onClick={() => setMuted(!muted)}
+            >
+              {muted ? <VolumeMuteIcon size={16} /> : <VolumeIcon size={16} />}
+            </button>
+            <input
+              className="volume-slider"
+              type="range"
+              min="0"
+              max="1"
+              step=".01"
+              aria-label="Volume"
+              value={muted ? 0 : volume}
+              style={{ "--fill": (muted ? 0 : volume * 100) + "%" } as React.CSSProperties}
+              onChange={(e) => {
+                setVolume(+e.target.value);
+                setMuted(false);
+              }}
+            />
+          </div>
+
+          <button
+            className="icon-btn"
+            title="Mixer"
+            aria-label="Mixer"
+            onClick={() => setMix(true)}
+          >
+            <SlidersHorizontal size={19} />
           </button>
+          {compact && (
+            <button
+              className="icon-btn stage-open"
+              title="Open stage"
+              aria-label="Open stage"
+              disabled={!r}
+              onClick={onToggleStage}
+            >
+              <Expand size={18} />
+            </button>
+          )}
         </div>
       </div>
+      {mix && (
+        <Modal title="Mixer" close={() => setMix(false)}>
+          <div className="mix">
+            {switcher}
+            <label>
+              Volume · {muted ? 0 : Math.round(volume * 100)}%
+              <input
+                type="range"
+                max={100}
+                value={muted ? 0 : volume * 100}
+                onChange={(e) => {
+                  setMuted(false);
+                  setVolume(+e.target.value / 100);
+                }}
+              />
+            </label>
+            {mode === "instrumental" && (
+              <>
+                <label>
+                  Instrumental · {Math.round(backing * 100)}%
+                  <input
+                    type="range"
+                    aria-label="Instrumental level"
+                    max={100}
+                    value={backing * 100}
+                    onChange={(e) => setBacking(+e.target.value / 100)}
+                  />
+                </label>
+                <label>
+                  Guide vocals · {Math.round(guide * 100)}%
+                  <input
+                    type="range"
+                    aria-label="Guide vocal level"
+                    max={100}
+                    value={guide * 100}
+                    onChange={(e) => setGuide(+e.target.value / 100)}
+                  />
+                </label>
+              </>
+            )}
+            <label>
+              Local video offset · {offset} ms
+              <input
+                type="range"
+                min={-1500}
+                max={1500}
+                step={25}
+                value={offset}
+                onChange={(e) => setOffset(+e.target.value)}
+              />
+            </label>
+            <small>Positive values advance the video. {r && formatAudioSpec(r)}</small>
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                setOffset(0);
+                setVolume(0.9);
+                setMuted(false);
+                setMode("instrumental");
+                setGuide(0);
+                setBacking(1);
+              }}
+            >
+              Reset mix
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

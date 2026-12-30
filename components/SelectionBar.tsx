@@ -2,7 +2,7 @@
 
 import { formatDuration, isRecordingReady } from "../lib/format";
 import type { Recording } from "../types";
-import { CheckIcon, MusicIcon, PlayIcon, SparklesIcon, XIcon } from "./Icons";
+import { CheckIcon, MusicIcon, PlayIcon, SparklesIcon } from "./Icons";
 
 interface SelectionBarProps {
   recording: Recording;
@@ -13,7 +13,6 @@ interface SelectionBarProps {
   onProcess: () => void;
   onOpenStudio: (recording: Recording) => void;
   onViewQueue: () => void;
-  onDismiss: () => void;
 }
 
 export default function SelectionBar({
@@ -25,7 +24,6 @@ export default function SelectionBar({
   onProcess,
   onOpenStudio,
   onViewQueue,
-  onDismiss,
 }: SelectionBarProps) {
   const ready = isRecordingReady(recording);
   const needsDownload = !recording.local_audio_path && !recording.normalized_path;
@@ -35,11 +33,7 @@ export default function SelectionBar({
       <div className="selection-header">
         <div className="selection-media">
           {recording.thumbnail_url ? (
-            <img
-              src={recording.thumbnail_url}
-              alt=""
-              className="selection-thumb"
-            />
+            <img src={recording.thumbnail_url} alt="" className="selection-thumb" />
           ) : (
             <div className="selection-thumb thumb-placeholder">
               <MusicIcon size={20} />
@@ -49,9 +43,7 @@ export default function SelectionBar({
             <div className="selection-eyebrow">
               <span>Selected recording</span>
               {ready && <span className="pill pill-lime">Ready</span>}
-              {!ready && hasActiveJob && (
-                <span className="pill pill-blue">Processing</span>
-              )}
+              {!ready && hasActiveJob && <span className="pill pill-blue">Processing</span>}
             </div>
             <h3>{recording.title}</h3>
             <p className="selection-meta">
@@ -65,15 +57,6 @@ export default function SelectionBar({
             </p>
           </div>
         </div>
-
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Clear selection"
-          onClick={onDismiss}
-        >
-          <XIcon size={16} />
-        </button>
       </div>
 
       <div className="selection-footer">
@@ -89,7 +72,7 @@ export default function SelectionBar({
                 onClick={() => onOpenStudio(recording)}
               >
                 <PlayIcon size={14} />
-                <span>Open in Studio</span>
+                <span>Play now</span>
               </button>
             </div>
           </>
@@ -99,23 +82,15 @@ export default function SelectionBar({
               This recording is currently moving through the processing pipeline.
             </p>
             <div className="selection-actions">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={onViewQueue}
-              >
-                View in Queue
+              <button type="button" className="btn btn-secondary" onClick={onViewQueue}>
+                View processing
               </button>
             </div>
           </>
         ) : (
           <>
             {needsDownload ? (
-              <label
-                className={
-                  allowDownload ? "permission-card checked" : "permission-card"
-                }
-              >
+              <label className={allowDownload ? "permission-card checked" : "permission-card"}>
                 <input
                   type="checkbox"
                   checked={allowDownload}
@@ -125,8 +100,8 @@ export default function SelectionBar({
                   {allowDownload && <CheckIcon size={12} />}
                 </span>
                 <span className="permission-copy">
-                  I confirm I have permission to download this recording&apos;s
-                  audio for local processing. No video will be saved.
+                  I confirm I have permission to download this recording&apos;s audio for local
+                  processing. No video will be saved.
                 </span>
               </label>
             ) : (

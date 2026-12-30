@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useEffect, useRef, useState } from "react";
 import { requestJson } from "../lib/api";
 import { isRecordingReady } from "../lib/format";
 import type { Recording } from "../types";
@@ -9,6 +9,7 @@ export type Entry = { id: number; created: string; singer: string };
 type Session = {
   current: Entry | null;
   queue: Entry[];
+  favorites: Entry[];
   history: Entry[];
   playlists: { name: string; songs: Entry[] }[];
   repeat: "off" | "one" | "all";
@@ -17,6 +18,7 @@ type Session = {
 const empty: Session = {
   current: null,
   queue: [],
+  favorites: [],
   history: [],
   playlists: [],
   repeat: "off",
@@ -83,12 +85,15 @@ export function usePlayback(recordings: Recording[], report: (message: string) =
     const id = setTimeout(() => setDelay((n) => Math.max(0, n - 1)), 1000);
     return () => clearTimeout(id);
   }, [delay]);
-  const find = (item: Entry | null) =>
-    item
-      ? recordings.find(
-          (r) => r.id === item.id && r.created_at === item.created && isRecordingReady(r),
-        )
-      : undefined;
+  const playable = useMemo(
+    () => new Map(recordings.filter(isRecordingReady).map((r) => [r.id, r])),
+    [recordings],
+  );
+  const find = (item: Entry | null) => {
+    if (!item) return;
+    const recording = playable.get(item.id);
+    return recording?.created_at === item.created ? recording : undefined;
+  };
   const valid = (e: Entry) => !!find(e);
   const { current, queue, history, repeat } = session;
   const recording = find(current);
@@ -115,7 +120,7 @@ export function usePlayback(recordings: Recording[], report: (message: string) =
       return;
     }
     update({ queue: first ? [...songs, ...queue] : [...queue, ...songs] });
-    report(first ? "Playing next" : "Added to Up next");
+    report(first ? "Added to the front of Up next" : "Added to Up next");
   }
   function advance(reason: "ended" | "skip" | "error" = "skip") {
     const wait = reason === "ended" ? session.countdown : 0;
@@ -158,6 +163,7 @@ export function usePlayback(recordings: Recording[], report: (message: string) =
     update({
       queue: rest,
       current: active ? null : current,
+      favorites: session.favorites.filter(keep),
       history: history.filter(keep),
       playlists: session.playlists.map((p) => ({ ...p, songs: p.songs.filter(keep) })),
     });

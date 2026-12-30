@@ -76,3 +76,23 @@ def test_model_integrity(installer, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="checksum"):
         installer.ensure_model(tmp_path)
     assert dest.read_bytes() == b"other"
+
+
+def test_managed_reporter_writes_progress(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from scripts.uvr_cli import attach_progress
+
+    class Reporter:
+        def on_progress(self, value):
+            self.last_progress = value
+
+    cli = SimpleNamespace(ConsoleReporter=Reporter)
+    path = tmp_path / "progress.json"
+    attach_progress(cli, path)
+    reporter = cli.ConsoleReporter()
+    reporter.on_progress(57.4)
+    assert reporter.last_progress == 57.4
+    assert json.loads(path.read_text()) == {"phase": "inferring", "percent": 57}

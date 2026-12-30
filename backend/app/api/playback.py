@@ -28,6 +28,7 @@ class Playback(BaseModel):
     revision: int = Field(ge=0, default=0)
     current: Entry | None = None
     queue: list[Entry] = Field(default_factory=list, max_length=2000)
+    favorites: list[Entry] = Field(default_factory=list, max_length=10000)
     history: list[Entry] = Field(default_factory=list, max_length=100)
     playlists: list[Playlist] = Field(default_factory=list, max_length=200)
     repeat: Literal["off", "one", "all"] = "off"

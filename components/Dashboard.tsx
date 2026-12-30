@@ -2,9 +2,10 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { isJobActive, isJobFinished } from "../lib/format";
+import { isJobActive, isJobFinished, isRecordingReady } from "../lib/format";
 import type {
   AppView,
+  LibraryFilter,
   BannerNotice,
   Health,
   ProcessingJob,
@@ -12,7 +13,7 @@ import type {
   SearchResult,
 } from "../types";
 import { AlertIcon, CheckIcon, RefreshIcon, XIcon } from "./Icons";
-import LibraryView from "./LibraryView";
+import LibraryView, { SongRows, matches, type Collection } from "./LibraryView";
 import QueueView from "./QueueView";
 import SearchView from "./SearchView";
 import SettingsView from "./SettingsView";
@@ -21,37 +22,32 @@ import Setlist from "./Setlist";
 import KaraokePlayer from "./KaraokePlayer";
 import Sidebar from "./Sidebar";
 
-const VALID_VIEWS: AppView[] = ["discover", "library", "playback", "queue", "settings"];
+import Modal from "./Modal";
+import ImportLocal from "./ImportLocal";
+import Home from "./Home";
+import SelectionBar from "./SelectionBar";
+import { Search, Keyboard, Menu, ListMusic, X, ArrowRight } from "lucide-react";
 
-const VIEW_META: Record<AppView, { title: string; subtitle: string }> = {
-  discover: {
-    title: "Discover",
-    subtitle: "Search YouTube metadata or paste a video link to import.",
-  },
-  library: {
-    title: "Studio Library",
-    subtitle: "Play separated stems and switch seamlessly between mixes.",
-  },
-  playback: { title: "Up next", subtitle: "Arrange songs, assign singers and save playlists." },
-  queue: {
-    title: "Processing Queue",
-    subtitle: "Monitor downloads, normalization, and vocal separation.",
-  },
-  settings: {
-    title: "Settings",
-    subtitle: "Configure your separation engine and inspect local tooling.",
-  },
+const titles: Record<AppView, string> = {
+  home: "Home",
+  discover: "Discover",
+  library: "Library",
+  playback: "Up next",
+  favorites: "Favorites",
+  history: "History",
+  stage: "Stage",
+  playlists: "Playlists",
+  queue: "Processing",
+  settings: "Settings",
 };
-
 function readViewFromHash(): AppView {
-  if (typeof window === "undefined") return "discover";
-  const hash = window.location.hash.replace("#", "").toLowerCase();
-  if (hash === "search" || hash === "home") return "discover";
-  return VALID_VIEWS.includes(hash as AppView) ? (hash as AppView) : "discover";
+  const hash = location.hash.slice(1).toLowerCase();
+  if (hash === "search") return "discover";
+  return Object.hasOwn(titles, hash) ? (hash as AppView) : "home";
 }
 
 export default function Dashboard() {
-  const [activeView, setActiveView] = useState<AppView>("discover");
+  const [activeView, setActiveView] = useState<AppView>("home");
   const [jobs, setJobs] = useState<ProcessingJob[]>([]);
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [health, setHealth] = useState<Health | null>(null);
@@ -60,7 +56,16 @@ export default function Dashboard() {
 
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
-  const [hasSearched, setHasSearched] = useState(false);
+  const [submitted, setSubmitted] = useState("");
+  const [filter, setFilter] = useState<LibraryFilter>("all");
+  const [help, setHelp] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [dock, setDock] = useState(false);
+  const menu = useRef<HTMLDialogElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const searchId = useRef(0);
+  const [processError, setProcessError] = useState("");
+
   const [searching, setSearching] = useState(false);
 
   const [selected, setSelected] = useState<Recording | null>(null);
@@ -90,10 +95,17 @@ export default function Dashboard() {
   );
 
   const player = usePlayback(recordings, (message) => showNotice("info", message));
+  const previousView = useRef<AppView>("library");
+  useEffect(() => {
+    if (activeView !== "stage") previousView.current = activeView;
+  }, [activeView]);
   const navigate = useCallback((view: AppView) => {
+    menu.current?.close();
+    if (view === "library") setFilter("all");
     setActiveView(view);
+    window.scrollTo(0, 0);
     if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", `#${view}`);
+      if (location.hash !== "#" + view) window.history.pushState(null, "", `#${view}`);
     }
   }, []);
 
@@ -153,14 +165,17 @@ export default function Dashboard() {
   const performSearch = useCallback(async () => {
     const trimmed = query.trim();
     if (!trimmed) return;
+    navigate("discover");
+    const id = ++searchId.current;
     setSearching(true);
     setNotice(null);
     try {
       const data = await api.search(trimmed);
+      if (id !== searchId.current) return;
       setResults(data);
-      setHasSearched(true);
-      setSelected(null);
+      setSubmitted(trimmed);
     } catch (cause) {
+      if (id !== searchId.current) return;
       showNotice(
         "error",
         cause instanceof Error ? cause.message : "Search failed",
@@ -168,9 +183,9 @@ export default function Dashboard() {
         () => void performSearch(),
       );
     } finally {
-      setSearching(false);
+      if (id === searchId.current) setSearching(false);
     }
-  }, [query, showNotice]);
+  }, [query, showNotice, navigate]);
 
   async function handleSearchSubmit(event: FormEvent) {
     event.preventDefault();
@@ -197,6 +212,7 @@ export default function Dashboard() {
 
   async function handleProcessSelected() {
     if (!selected) return;
+    setProcessError("");
     setProcessing(true);
     setNotice(null);
     try {
@@ -205,15 +221,11 @@ export default function Dashboard() {
       const title = selected.title;
       setSelected(null);
       setAllowDownload(false);
-      showNotice("info", `Started processing "${title}".`, "View queue", () => navigate("queue"));
-      navigate("queue");
-    } catch (cause) {
-      showNotice(
-        "error",
-        cause instanceof Error ? cause.message : "Could not start processing",
-        "Retry",
-        () => void handleProcessSelected(),
+      showNotice("info", `Started processing "${title}".`, "View processing", () =>
+        navigate("queue"),
       );
+    } catch (cause) {
+      setProcessError(cause instanceof Error ? cause.message : "Could not start processing");
     } finally {
       setProcessing(false);
     }
@@ -274,21 +286,16 @@ export default function Dashboard() {
 
   const handleOpenStudio = useCallback(
     (recording: Recording) => {
-      player.now(entry(recordings.find((r) => r.id === recording.id) ?? recording));
-      navigate("library");
+      player.now(entry(recording));
+      setSelected(null);
     },
-    [navigate, player, recordings],
+    [player],
   );
-
-  const handlePrepareFromLibrary = useCallback(
-    (recording: Recording) => {
-      setSelected(recording);
-      setAllowDownload(false);
-      navigate("discover");
-    },
-    [navigate],
-  );
-
+  function prepare(r: Recording) {
+    setSelected(r);
+    setAllowDownload(false);
+    setProcessError("");
+  }
   const handleJobCompleted = useCallback(
     (completedJob: ProcessingJob) => {
       if (completedNotified.current.has(completedJob.id)) return;
@@ -299,161 +306,275 @@ export default function Dashboard() {
         showNotice(
           "success",
           rec ? `"${rec.title}" is ready to sing.` : `Job #${completedJob.id} completed.`,
-          rec ? "Open in Studio" : "Open Library",
+          "Open Library",
           () => {
-            if (rec) handleOpenStudio(rec);
-            else navigate("library");
+            navigate("library");
           },
         );
       }
     },
-    [load, recordings, showNotice, handleOpenStudio, navigate],
+    [load, recordings, showNotice, navigate],
   );
 
-  const meta = VIEW_META[activeView];
-
+  const seen = useRef(new Set<number>());
+  useEffect(() => {
+    for (const job of jobs)
+      if (seen.current.has(job.id)) {
+        if (job.status === "completed") handleJobCompleted(job);
+        if (job.status === "failed")
+          showNotice("error", "Song preparation failed.", "View processing", () =>
+            navigate("queue"),
+          );
+      }
+    seen.current = new Set(jobs.filter(isJobActive).map((j) => j.id));
+  }, [jobs, handleJobCompleted, navigate, showNotice]);
+  useEffect(() => {
+    if (!notice || notice.tone === "error") return;
+    const timer = setTimeout(() => setNotice(null), 5500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  const find = useCallback(() => {
+    navigate("discover");
+    search.current?.focus();
+    search.current?.select();
+  }, [navigate]);
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (document.querySelector("dialog[open]")) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        find();
+      }
+      if (
+        e.key === "?" &&
+        !(e.target as HTMLElement).closest("input,textarea,select,[contenteditable]")
+      )
+        setHelp(true);
+      if (e.key === "Escape") setDock(false);
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [find]);
+  const goQueue = () => {
+    if (matchMedia("(max-width: 1050px)").matches || activeView === "playback") {
+      navigate(activeView === "playback" ? "home" : "playback");
+      return;
+    }
+    setDock((d) => !d);
+  };
+  const showDock = dock && activeView !== "playback";
+  const sidebar = {
+    go: navigate,
+    view: activeView,
+    count: activeJobCount,
+    online: loading ? null : !!health,
+  };
+  const collection: Collection = {
+    player,
+    go: navigate,
+    jobs,
+    prepare,
+    deleting: deletingRecordingId,
+    remove: handleDeleteRecording,
+  };
+  const ready = recordings.filter(isRecordingReady);
+  const recent = [
+    ...new Set(
+      [...player.session.history, player.session.current]
+        .reverse()
+        .flatMap((e) => player.find(e) ?? []),
+    ),
+  ];
+  const favorites = player.session.favorites.flatMap((e) => player.find(e) ?? []);
+  const local = query.trim() ? recordings.filter((r) => matches(r, query)) : [];
+  const importFile = () => setImporting(true);
+  const setlist = <Setlist player={player} library={() => navigate("library")} />;
+  const list = activeView === "favorites" ? favorites : recent;
+  const stage = activeView === "stage" && !!player.recording;
   return (
-    <div
-      className={player.recording && activeView !== "library" ? "app-shell with-mini" : "app-shell"}
-    >
-      <Sidebar
-        activeView={activeView}
-        onNavigate={navigate}
-        health={health}
-        upcoming={player.session.queue.length}
-        libraryCount={recordings.length}
-        activeJobCount={activeJobCount}
-      />
-
-      <div className="workspace">
-        <header className="topbar">
-          <div className="topbar-title">
-            <h1>{meta.title}</h1>
-            <p>{meta.subtitle}</p>
-          </div>
-
-          <div className="topbar-actions">
-            {activeJobCount > 0 && activeView !== "queue" && (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <Sidebar {...sidebar} />
+      </aside>
+      <dialog className="drawer" aria-label="Navigation" ref={menu}>
+        <Sidebar {...sidebar} close={() => menu.current?.close()} />
+      </dialog>
+      <header className="topbar">
+        <button
+          className="icon-btn hamburger"
+          aria-label="Open navigation"
+          onClick={() => menu.current?.showModal()}
+        >
+          <Menu size={21} />
+        </button>
+        <form role="search" onSubmit={handleSearchSubmit}>
+          <Search size={19} />
+          <input
+            ref={search}
+            value={query}
+            aria-label="Search library or YouTube"
+            placeholder="Search songs or paste a link"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              navigate("discover");
+              searchId.current++;
+              setSearching(false);
+            }}
+          />
+          {query ? (
+            <>
               <button
+                className="icon-btn"
                 type="button"
-                className="pill pill-blue pill-btn"
-                onClick={() => navigate("queue")}
+                aria-label="Clear search"
+                onClick={() => {
+                  setQuery("");
+                  setSubmitted("");
+                  searchId.current++;
+                  setSearching(false);
+                  search.current?.focus();
+                }}
               >
-                <span className="pulse-dot" aria-hidden="true" />
-                <span>
-                  {activeJobCount} {activeJobCount === 1 ? "job" : "jobs"} running
-                </span>
+                <X size={15} />
               </button>
-            )}
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Refresh workspace data"
-              title="Refresh"
-              disabled={refreshing}
-              onClick={() => void load()}
-            >
-              <RefreshIcon size={16} className={refreshing ? "spin" : undefined} />
-            </button>
-          </div>
-        </header>
-
-        <main className="main-content">
-          {player.failure && (
-            <div role="alert" className="notice notice-error">
-              {player.failure}{" "}
-              <button className="inline-link" onClick={player.retry}>
-                Retry
+              <button
+                className="icon-btn"
+                aria-label="Search YouTube"
+                disabled={searching || !query.trim()}
+              >
+                <ArrowRight size={18} />
               </button>
-            </div>
+            </>
+          ) : (
+            <kbd onClick={find}>Ctrl K</kbd>
           )}
-          {notice && (
-            <div
-              className={`notice notice-${notice.tone}`}
-              role={notice.tone === "error" ? "alert" : "status"}
-            >
-              {notice.tone === "success" ? <CheckIcon size={16} /> : <AlertIcon size={16} />}
-              <span className="notice-message">{notice.message}</span>
-              <div className="notice-actions">
-                {notice.actionLabel && notice.onAction && (
-                  <button
-                    type="button"
-                    className="inline-link"
-                    onClick={() => {
-                      const action = notice.onAction;
-                      setNotice(null);
-                      action?.();
-                    }}
-                  >
-                    {notice.actionLabel}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="icon-btn icon-btn-xs"
-                  aria-label="Dismiss notification"
-                  onClick={() => setNotice(null)}
-                >
-                  <XIcon size={14} />
+        </form>
+        <button
+          className="icon-btn utility"
+          aria-label="Refresh workspace data"
+          title="Refresh"
+          disabled={refreshing}
+          onClick={() => void load()}
+        >
+          <RefreshIcon size={17} className={refreshing ? "spin" : undefined} />
+        </button>
+        <button
+          className="icon-btn utility"
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts"
+          onClick={() => setHelp(true)}
+        >
+          <Keyboard size={19} />
+        </button>
+        <button
+          className="queue-toggle"
+          onClick={goQueue}
+          aria-pressed={showDock || activeView === "playback"}
+        >
+          <ListMusic size={18} />
+          <span>Up next</span> <b>{player.session.queue.length}</b>
+        </button>
+      </header>
+      <div className={"workspace" + (showDock ? " docked" : "")}>
+        <main className="main-content">
+          <div className="notifications">
+            {player.failure && (
+              <div role="alert" className="notice notice-error">
+                {player.failure}{" "}
+                <button className="inline-link" onClick={player.retry}>
+                  Retry
                 </button>
               </div>
-            </div>
-          )}
-
-          {activeView === "discover" && (
-            <SearchView
-              pause={player.pause}
-              query={query}
-              onQueryChange={setQuery}
-              onSearch={handleSearchSubmit}
-              searching={searching}
-              hasSearched={hasSearched}
-              results={results}
-              recordings={recordings}
-              jobs={jobs}
-              selected={selected}
-              selectingId={selectingId}
-              allowDownload={allowDownload}
-              processing={processing}
-              onSelectResult={handleSelectResult}
-              onAllowDownloadChange={setAllowDownload}
-              onProcess={handleProcessSelected}
-              onOpenStudio={handleOpenStudio}
-              onClearSelection={() => setSelected(null)}
-              onNavigate={navigate}
-            />
-          )}
-
-          {activeView === "playback" && (
-            <Setlist player={player} library={() => navigate("library")} />
-          )}
-          <div
-            className={
-              activeView === "library" && player.recording ? "library-layout" : "player-layout"
-            }
-          >
-            <KaraokePlayer
-              player={player}
-              mini={activeView !== "library"}
-              onLibrary={() => navigate("library")}
-              onQueue={() => navigate("playback")}
-              report={(msg) => showNotice("error", msg)}
-            />
-            {activeView === "library" && (
-              <LibraryView
-                recordings={recordings}
-                jobs={jobs}
-                loading={loading}
-                activeRecordingId={player.recording?.id ?? null}
-                player={player}
-                deletingRecordingId={deletingRecordingId}
-                onPrepareRecording={handlePrepareFromLibrary}
-                onDeleteRecording={(recording) => void handleDeleteRecording(recording)}
-                onGoDiscover={() => navigate("discover")}
-                onGoQueue={() => navigate("queue")}
-              />
+            )}
+            {notice && (
+              <div
+                className={`notice notice-${notice.tone}`}
+                role={notice.tone === "error" ? "alert" : "status"}
+              >
+                {notice.tone === "success" ? <CheckIcon size={16} /> : <AlertIcon size={16} />}
+                <span className="notice-message">{notice.message}</span>
+                <div className="notice-actions">
+                  {notice.actionLabel && notice.onAction && (
+                    <button
+                      type="button"
+                      className="inline-link"
+                      onClick={() => {
+                        const action = notice.onAction;
+                        setNotice(null);
+                        action?.();
+                      }}
+                    >
+                      {notice.actionLabel}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-xs"
+                    aria-label="Dismiss notification"
+                    onClick={() => setNotice(null)}
+                  >
+                    <XIcon size={14} />
+                  </button>
+                </div>
+              </div>
             )}
           </div>
+          {activeView !== "home" && (
+            <h1
+              className={
+                activeView === "playback" || activeView === "queue" ? "sr-only" : "page-title"
+              }
+            >
+              {titles[activeView]}
+            </h1>
+          )}
+          {activeView === "home" && (
+            <Home
+              {...{ collection, ready, recent, favorites, find, importFile }}
+              openReady={() => {
+                navigate("library");
+                setFilter("ready");
+              }}
+            />
+          )}
+          {activeView === "discover" && (
+            <SearchView
+              {...{ collection, recordings, query, results, submitted, searching, local }}
+              select={handleSelectResult}
+              selecting={selectingId}
+              submit={performSearch}
+            />
+          )}
+          {activeView === "library" &&
+            (loading ? (
+              <p>Loading songs…</p>
+            ) : (
+              <LibraryView songs={recordings} {...{ collection, filter, setFilter, importFile }} />
+            ))}
+          {(activeView === "favorites" || activeView === "history") &&
+            (list.length ? (
+              <SongRows songs={list} collection={collection} />
+            ) : (
+              <div className="blank">
+                <strong>
+                  {activeView === "favorites"
+                    ? "Tap the heart on a song to save it here."
+                    : "Your recent songs will appear here."}
+                </strong>
+                <button className="btn btn-secondary" onClick={() => navigate("library")}>
+                  Open library
+                </button>
+              </div>
+            ))}
+          {activeView === "playback" && setlist}
+          {activeView === "playlists" && (
+            <Setlist player={player} lists library={() => navigate("library")} />
+          )}
+          {activeView === "stage" && !stage && (
+            <button className="btn btn-primary" onClick={() => navigate("library")}>
+              Choose a song
+            </button>
+          )}
           {activeView === "queue" && (
             <QueueView
               jobs={jobs}
@@ -471,6 +592,7 @@ export default function Dashboard() {
 
           {activeView === "settings" && (
             <SettingsView
+              player={player}
               finishedJobCount={finishedJobCount}
               recordingCount={recordings.length}
               activeJobCount={activeJobCount}
@@ -481,8 +603,76 @@ export default function Dashboard() {
               }}
             />
           )}
+
+          <KaraokePlayer
+            player={player}
+            mini={!stage}
+            onToggleStage={() => navigate(stage ? previousView.current : "stage")}
+            onQueue={goQueue}
+            report={(msg) => showNotice("error", msg)}
+          />
         </main>
+        {showDock && (
+          <aside className="dock" aria-label="Playback queue">
+            {setlist}
+            <button className="btn btn-ghost" onClick={() => navigate("playlists")}>
+              Save as playlist
+            </button>
+          </aside>
+        )}
       </div>
+      {help && (
+        <Modal title="Keyboard shortcuts" close={() => setHelp(false)}>
+          {[
+            ["Ctrl / ⌘ K", "Search"],
+            ["Space", "Play or pause"],
+            ["M", "Karaoke or original"],
+            ["F", "Fullscreen"],
+            ["?", "Keyboard shortcuts"],
+          ].map(([key, action]) => (
+            <p className="shortcut" key={key}>
+              {action}
+              <kbd>{key}</kbd>
+            </p>
+          ))}
+        </Modal>
+      )}
+      {importing && (
+        <ImportLocal
+          close={() => setImporting(false)}
+          done={(r) => {
+            setImporting(false);
+            setRecordings((old) => [r, ...old.filter((s) => s.id !== r.id)]);
+            prepare(r);
+          }}
+        />
+      )}
+      {selected && (
+        <Modal
+          title="Prepare song"
+          close={() => {
+            if (!processing) {
+              setSelected(null);
+              setProcessError("");
+            }
+          }}
+        >
+          <SelectionBar
+            recording={selected}
+            allowDownload={allowDownload}
+            processing={processing}
+            hasActiveJob={jobs.some((j) => j.recording_id === selected.id && isJobActive(j))}
+            onAllowDownloadChange={setAllowDownload}
+            onProcess={handleProcessSelected}
+            onOpenStudio={handleOpenStudio}
+            onViewQueue={() => {
+              setSelected(null);
+              navigate("queue");
+            }}
+          />
+          {processError && <p role="alert">{processError}</p>}
+        </Modal>
+      )}
     </div>
   );
 }

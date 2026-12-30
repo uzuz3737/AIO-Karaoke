@@ -1,6 +1,16 @@
 export type JobStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
 
-export type AppView = "discover" | "library" | "playback" | "queue" | "settings";
+export type AppView =
+  | "home"
+  | "stage"
+  | "playlists"
+  | "favorites"
+  | "history"
+  | "discover"
+  | "library"
+  | "playback"
+  | "queue"
+  | "settings";
 
 export type QueueFilter = "all" | "active" | "finished";
 
@@ -15,13 +25,16 @@ export interface ProcessingJob {
   progress: number;
   started_at: string | null;
   metrics: {
-    engine: string;
-    device: string;
-    model: string;
+    downloaded?: number;
+    total?: number | null;
+    speed?: number | null;
+    engine?: string;
+    device?: string;
+    model?: string;
     chunk?: number;
     total_chunks?: number;
     eta_seconds?: number;
-    inference_seconds: number;
+    inference_seconds?: number;
     percent?: number;
     phase: string;
   } | null;

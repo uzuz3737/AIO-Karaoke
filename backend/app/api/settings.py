@@ -7,6 +7,7 @@ from importlib.metadata import PackageNotFoundError, version
 from fastapi import APIRouter, HTTPException
 
 from ..schemas import SettingsUpdate
+from ..services import model_catalog
 from ..services.uvr import command as uvr_command
 from ..services.separation import load_settings, save_settings
 from ..services.storage import ROOT_DIR, STORAGE_DIR
@@ -107,3 +108,23 @@ def resources() -> dict:
         except (OSError, subprocess.SubprocessError):
             pass
     return data
+
+
+@router.get("/models")
+def models() -> dict:
+    return model_catalog.catalog()
+
+
+@router.post("/models/{key}")
+def install_model(key: str) -> dict:
+    if key not in model_catalog.MODELS:
+        raise HTTPException(404, "Unknown model")
+    if not model_catalog.managed():
+        raise HTTPException(409, "The project-managed UVR installation is required")
+    try:
+        model_catalog.install(key)
+    except FileExistsError as exc:
+        raise HTTPException(409, "File already exists. Refresh the model list.") from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(502, "Could not download and verify the model.") from exc
+    return model_catalog.catalog()

@@ -53,8 +53,9 @@ def test_playback_revision_and_validation():
     with TestClient(app) as c:
         s = c.get("/api/playback").json()
         song = dict(id=4, created="stamp", singer="A")
-        s.update(queue=[song, song], playlists=[dict(name="Weekend", songs=[song])])
+        s.update(queue=[song, song], favorites=[song], playlists=[dict(name="Weekend", songs=[song])])
         saved = c.put("/api/playback", json=s)
+        assert saved.json()["favorites"] == [song]
         assert saved.status_code == 200
         assert c.put("/api/playback", json=s).status_code == 409
         assert c.put("/api/playback", json={**s, "countdown": -1}).status_code == 422

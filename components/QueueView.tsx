@@ -82,7 +82,10 @@ export default function QueueView({
         </div>
       </div>
 
-      <Resources />
+      <details>
+        <summary>System resources</summary>
+        <Resources />
+      </details>
       <div className="filter-pills" role="tablist" aria-label="Filter jobs">
         {(
           [
@@ -204,7 +207,7 @@ function JobCard({
       <div
         className="progress-track"
         role="progressbar"
-        aria-label={`Job progress: ${current.progress}%`}
+        aria-label={unknown ? "Separation in progress" : `Job progress: ${current.progress}%`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={unknown ? undefined : current.progress}
@@ -218,12 +221,27 @@ function JobCard({
       {current.started_at && (
         <div className="metrics mono">
           <Elapsed start={current.started_at} stop={active ? undefined : current.updated_at} />
-          {m && (
+          {m?.phase === "download" && (
+            <>
+              <span>
+                {((m.downloaded ?? 0) / 1048576).toFixed(1)}
+                {m.total ? " / " + (m.total / 1048576).toFixed(1) : ""} MiB
+              </span>
+              {!!m.speed && <span>{(m.speed / 1048576).toFixed(2)} MiB/s</span>}
+              {m.eta_seconds != null && (
+                <span>Est. {formatDuration(m.eta_seconds)} left to download</span>
+              )}
+            </>
+          )}
+          {m?.engine && (
             <>
               <span>
                 {m.engine === "uvr6" ? "UVR 6" : "MelBand"} · {m.model}
               </span>
-              <span>Device · {m.device}</span>
+              <span>Device · {m.device === "auto" ? "Auto (unreported)" : m.device}</span>
+              {separating && m.percent != null && (
+                <span>Separation · {Math.round(m.percent)}%</span>
+              )}
               {separating && m.chunk != null && (
                 <span>
                   Chunk {m.chunk}
@@ -253,28 +271,31 @@ function JobCard({
         </div>
       )}
       {current.recording_id !== null && (
-        <ol className="pipeline-stepper" aria-label="Pipeline stages">
-          {PIPELINE_STEPS.map((step, index) => {
-            const state =
-              current.status === "completed" || index < stepIndex
-                ? "done"
-                : index === stepIndex
-                  ? current.status === "failed"
-                    ? "failed"
-                    : current.status === "cancelled"
-                      ? "cancelled"
-                      : "current"
-                  : "pending";
-            return (
-              <li key={step.key} className={`step-item ${state}`}>
-                <span className="step-dot" aria-hidden="true">
-                  {state === "done" ? <CheckIcon size={10} /> : null}
-                </span>
-                <span className="step-label">{step.label}</span>
-              </li>
-            );
-          })}
-        </ol>
+        <details>
+          <summary>Processing stages</summary>
+          <ol className="pipeline-stepper" aria-label="Pipeline stages">
+            {PIPELINE_STEPS.map((step, index) => {
+              const state =
+                current.status === "completed" || index < stepIndex
+                  ? "done"
+                  : index === stepIndex
+                    ? current.status === "failed"
+                      ? "failed"
+                      : current.status === "cancelled"
+                        ? "cancelled"
+                        : "current"
+                    : "pending";
+              return (
+                <li key={step.key} className={`step-item ${state}`}>
+                  <span className="step-dot" aria-hidden="true">
+                    {state === "done" ? <CheckIcon size={10} /> : null}
+                  </span>
+                  <span className="step-label">{step.label}</span>
+                </li>
+              );
+            })}
+          </ol>
+        </details>
       )}
 
       {current.error_message && (

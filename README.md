@@ -93,7 +93,7 @@ From a second device, open the server’s actual address, for example `http://19
 | `.venv/`, `node_modules/` | Python and frontend dependencies |
 | `models/melband/` | Native model weights downloaded on first use |
 | `engines/uvr6/.venv/` | Isolated UVR 6 Python environment |
-| `models/uvr6/MDX_Net_Models/` | Inst HQ 5 model for the managed engine |
+| `models/uvr6/MDX_Net_Models/` | Managed Inst HQ 5 and optional Inst HQ 4 weights |
 | `runtime/uvr6/` | Managed UVR settings, logs and cache |
 | `storage/` | Library, playlists, settings and recordings |
 
@@ -105,7 +105,7 @@ Node.js and media tool downloads target x64 and ARM64 Linux, macOS and Windows. 
 
 **UVR 6 is the default for new libraries.** Both `install` and `setup` install the [UVR 6.0.3 CLI](https://github.com/Anjok07/ultimatevocalremovergui/releases/tag/v6.0.3) and the **UVR-MDX-NET Inst HQ 5** model. The launcher verifies the source archive and model checksums and checks that the CLI lists the model. The managed installer uses CPU PyTorch wheels on Linux and Windows and standard PyTorch wheels on macOS. It requires matching Python wheels for your platform. Linux x64 with Python 3.12 is the tested configuration. Use `--no-uvr` if the wheels are unavailable.
 
-**Upgrading an existing library** preserves saved preferences and explicit MelBand settings. To switch, open **Settings → Separation engine**, select **UVR 6 CLI**, choose **MDX** and save. The default model name is `UVR-MDX-NET Inst HQ 5`. Select `auto` or `cpu`.
+**Upgrading an existing library** preserves saved preferences and explicit MelBand settings. To switch, open **Settings → Separation**, select **UVR 6 CLI**, choose **MDX** and save. The default model name is `UVR-MDX-NET Inst HQ 5`. Select `auto` or `cpu`.
 
 For a GPU build or an existing model library, configure `UVR_CLI` or `UVR_PYTHON` before installing and starting. Setup also recognizes a bundled `engines/uvr6/UVR_CLI` or a CLI on PATH. External installations manage their own weights. Set `UVR_MODELS_DIR` to override the model location. Use the exact two-stem model name from [UVR's list-models command](https://github.com/Anjok07/ultimatevocalremovergui/blob/v6.0.3/docs/COMMAND_LINE.md). The adapter expects one vocals and one instrumental WAV at 44.1 kHz stereo.
 
@@ -113,12 +113,15 @@ For a GPU build or an existing model library, configure `UVR_CLI` or `UVR_PYTHON
 
 Settings changes apply to the next separation. Existing valid stems are reused. The native worker keeps its model until settings change, the worker is cancelled, or it has been idle for five minutes. UVR launches a process per song. Two jobs can prepare media concurrently with one shared inference slot. Set `KARAOKE_PIPELINE_SLOTS=1` before launching for sequential processing.
 
+Open **Settings → Models** to verify the managed Inst HQ 5 or install Inst HQ 4. A successful checksum check confirms the weight file. Choose the model and save the separation settings to use it. The installer leaves files with unexpected checksums in place for manual inspection. External UVR installations keep their own model management.
+
 ## Run a session
 
-1. Select a ready Library recording to start playback. Choose **+ Queue** to append or **Play next** to put a song first. **Up next** lets you start the queue, drag songs or use arrows, assign singers, shuffle, repeat, and set a countdown.
-2. Save the current song and upcoming songs as a playlist. **Play playlist** replaces the lineup. **Append** adds it to the end. The host queue, history and playlists live in `storage/playback.json`. Reloading restores the selected song paused at the beginning. Use one host tab to avoid conflicting updates.
-3. Switch between Karaoke, Original and Vocals or raise Guide for a partial vocal mix. Space toggles playback, M switches mixes and F toggles fullscreen. Select **TV display** for a muted second window, move it to the TV, then double-click for fullscreen. Audio stays in the studio. Browser autoplay rules and buffering can delay transitions.
-4. **Processing** reports elapsed time, model, device setting, estimated chunks, speed and remaining inference time when available. UVR shows an indeterminate bar during separation. CPU, RAM, storage and optional NVIDIA readings describe the server.
+1. Use **Home** to pick up a session, open ready songs or find favorites. Press **Ctrl+K** or **⌘K** to search the local library as you type. Press Enter to search YouTube or resolve a link. For a local file, use **Import local file** and enter its absolute path on the server. Keep the original file in place.
+2. Select **Prepare**. Confirm permission when a download is needed, then start processing. You can keep browsing and playing songs. **Processing** shows elapsed time, download speed and size, model, device setting and estimated time left when available. Managed UVR 6 reports its separation percentage when the model provides one. A moving bar without a percentage means progress is unknown. Expand **System resources** for server CPU, RAM, storage and available NVIDIA readings.
+3. On a ready song, the play button starts it immediately. **Add to queue** appends it and **More actions → Play next** puts it first. Neither interrupts playback. Open **Up next** to reorder songs, assign singers, shuffle, repeat, set a countdown or skip ahead. On smaller screens the queue opens as a separate view.
+4. In **Playlists**, save the current song and upcoming songs together. **Play playlist** replaces the lineup. **Append** adds it to the end. The queue, favorites, history and playlists live in `storage/playback.json`. Reloading restores the selected song paused at the beginning. Use one host tab to avoid conflicting updates.
+5. Select the current song in the bottom bar to open **Stage**. **Mixer** controls the backing track, guide vocals, volume and local video timing. Mix settings last until reload. Space toggles playback, M switches mixes, F toggles fullscreen and ? opens keyboard help. **TV display** opens a muted second window. Move it to the TV and double-click for fullscreen. Audio stays in the studio. Browser autoplay rules and buffering can delay transitions.
 
 ## Move a library
 
@@ -132,7 +135,7 @@ Activate `.venv` and run `uvicorn app.main:app --app-dir backend --reload --port
 
 ## YouTube playback and processing
 
-Choose **YouTube** in Discover, Library or the full player to watch the original in an embedded player. This pauses karaoke and streams directly in the browser. Closing the preview unloads it. Use **Open on YouTube** if embedding is unavailable. Watching does not create a processing job or save media to the server.
+Choose **YouTube** in Discover, under **More actions** in Library or on Stage to watch the original in an embedded player. This pauses karaoke and streams directly in the browser. Closing the preview unloads it. Use **Open on YouTube** if embedding is unavailable. Watching does not create a processing job or save media to the server.
 
 Karaoke uses a separate audio source. The embed keeps its original audio and controls in accordance with [YouTube player policies](https://developers.google.com/youtube/terms/developer-policies). For synchronized video with separated stems, use your own local video file. Previously saved videos remain playable.
 
@@ -152,6 +155,7 @@ Search requests metadata only. For authorized processing, the dashboard asks for
 - `GET /api/jobs`, `GET /api/jobs/{id}`.
 - `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry`.
 - `DELETE /api/jobs/finished?confirm=true` — delete only completed, failed, and cancelled jobs.
+- `GET /api/settings/models` checks the pinned project weights. `POST /api/settings/models/hq4` and `POST /api/settings/models/hq5` install missing weights for managed UVR 6.
 - `GET /api/settings` — saved model/device preferences and installed versions.
 - `PUT /api/settings` — save `{"engine": "uvr6", "method": "mdx", "model_name": "UVR-MDX-NET Inst HQ 5", "device": "auto"}` for the next separation.
 - `WS /api/jobs/{id}/progress`.

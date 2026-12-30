@@ -343,24 +343,24 @@ class SeparationService:
             self._configure(settings)
         if self._abort_requested:
             raise CancellationRequested("Cancelled by user")
-        if self.engine == "uvr6":
-            return await self._uvr.separate(
-                input_folder / "mixture.wav",
-                store_dir,
-                self.model_name,
-                self.device,
-                settings["method"],
-                on_progress,
-            )
-        if self._executor is None:
-            self._executor = ProcessPoolExecutor(
-                max_workers=1, mp_context=multiprocessing.get_context("spawn")
-            )
         progress_path = store_dir / ".separation-progress.json"
         poller: asyncio.Task[None] | None = None
         if on_progress is not None:
             poller = asyncio.create_task(_poll_progress_file(progress_path, on_progress))
         try:
+            if self.engine == "uvr6":
+                return await self._uvr.separate(
+                    input_folder / "mixture.wav",
+                    store_dir,
+                    self.model_name,
+                    self.device,
+                    settings["method"],
+                    on_progress,
+                )
+            if self._executor is None:
+                self._executor = ProcessPoolExecutor(
+                    max_workers=1, mp_context=multiprocessing.get_context("spawn")
+                )
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(
                 self._executor,

@@ -108,12 +108,13 @@ class RecordingPipeline:
                 )
             update(job_id, status="running", current_stage="acquiring_audio", progress=5)
 
-            def download_progress(value: int) -> None:
+            def download_progress(value: int, **details) -> None:
                 update(
                     job_id,
                     status="running",
                     current_stage="acquiring_audio",
                     progress=5 + round(value * 0.15),
+                    metrics=dict(phase="download", **details) if details else None,
                 )
 
             source = await asyncio.to_thread(

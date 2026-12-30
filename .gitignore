@@ -32,3 +32,5 @@ runtime/
 engines/
 storage/playback.json
 storage/.*.tmp
+
+/generated_images/

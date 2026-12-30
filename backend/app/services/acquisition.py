@@ -16,7 +16,7 @@ class AcquisitionService:
         self,
         url: str,
         recording_id: int,
-        progress: Callable[[int], None] | None = None,
+        progress: Callable[..., None] | None = None,
         should_cancel: Callable[[], bool] | None = None,
     ) -> Path:
         canonical_url = normalize_youtube_url(url)
@@ -31,8 +31,13 @@ class AcquisitionService:
             if data.get("status") == "downloading" and progress:
                 total = data.get("total_bytes") or data.get("total_bytes_estimate")
                 downloaded = data.get("downloaded_bytes", 0)
-                if total:
-                    progress(min(95, round(downloaded * 100 / total)))
+                progress(
+                    min(95, round(downloaded * 100 / total)) if total else 0,
+                    downloaded=downloaded,
+                    total=total,
+                    speed=data.get("speed"),
+                    eta_seconds=data.get("eta"),
+                )
             elif data.get("status") == "finished" and progress:
                 progress(95)
 

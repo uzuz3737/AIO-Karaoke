@@ -1,249 +1,242 @@
-"use client";
-
-import YouTubePreview from "./YouTubePreview";
-
-import { useMemo, useState } from "react";
-import { formatDuration, isJobActive, isRecordingReady } from "../lib/format";
-import type { LibraryFilter, ProcessingJob, Recording } from "../types";
-import ConfirmButton from "./ConfirmButton";
-import { LibraryIcon, MusicIcon, PlayIcon, SearchIcon, SparklesIcon } from "./Icons";
+import { useState } from "react";
+import {
+  ListPlus,
+  MoreHorizontal,
+  Play,
+  Heart,
+  AudioLines,
+  ListStart,
+  Music2,
+  FolderPlus,
+  Search,
+} from "lucide-react";
 import { entry, type Playback } from "../hooks/usePlayback";
+import { isJobActive, isRecordingReady, formatAudioSpec, formatDuration } from "../lib/format";
+import type { AppView, Recording, ProcessingJob, LibraryFilter } from "../types";
+import ConfirmButton from "./ConfirmButton";
+import YouTubePreview from "./YouTubePreview";
+import Modal from "./Modal";
 
-interface LibraryViewProps {
-  recordings: Recording[];
-  jobs: ProcessingJob[];
-  loading: boolean;
-  activeRecordingId: number | null;
-  deletingRecordingId: number | null;
+export interface Collection {
   player: Playback;
-  onPrepareRecording: (recording: Recording) => void;
-  onDeleteRecording: (recording: Recording) => void;
-  onGoDiscover: () => void;
-  onGoQueue: () => void;
+  jobs: ProcessingJob[];
+  go: (v: AppView) => void;
+  prepare: (song: Recording) => void;
+  deleting: number | null;
+  remove: (song: Recording) => Promise<void>;
+}
+
+export function matches(r: Recording, q: string) {
+  return (r.title + " " + r.artist + " " + (r.source_url ?? ""))
+    .toLowerCase()
+    .includes(q.trim().toLowerCase());
+}
+
+export function SongRows({ songs, collection }: { songs: Recording[]; collection: Collection }) {
+  const { player: p, jobs, go, prepare, remove, deleting } = collection;
+  const [item, setItem] = useState<Recording | null>(null);
+  const selected = item && songs.find((s) => s.id === item.id);
+  const active = new Set(jobs.filter(isJobActive).map((j) => j.recording_id));
+  const busy = (r: Recording) => active.has(r.id);
+  const favorites = p.session.favorites;
+  const likedIds = new Map(favorites.map((e) => [e.id, e.created]));
+  const liked = (r: Recording) => likedIds.get(r.id) === r.created_at;
+  function favorite(r: Recording) {
+    p.update({
+      favorites: liked(r) ? favorites.filter((e) => e.id !== r.id) : [entry(r), ...favorites],
+    });
+  }
+  return (
+    <div className="tracks">
+      {songs.map((r, i) => {
+        const current = p.recording?.id === r.id;
+        return (
+          <div className={"track" + (current ? " current" : "")} key={r.id + "-" + i}>
+            <div className="cover">
+              {r.thumbnail_url ? (
+                <img loading="lazy" alt="" src={r.thumbnail_url} />
+              ) : (
+                <Music2 size={20} />
+              )}
+            </div>
+            <div className="song-copy">
+              <strong title={r.title}>
+                {current && <AudioLines size={14} />} {r.title}
+              </strong>
+              <span>
+                {r.artist || "Unknown artist"}
+                {r.duration ? " · " + formatDuration(r.duration) : ""}
+              </span>
+            </div>
+            {isRecordingReady(r) ? (
+              <>
+                <button
+                  className={"icon-btn like" + (liked(r) ? " liked" : "")}
+                  disabled={!p.ready}
+                  aria-label={"Favorite " + r.title}
+                  aria-pressed={liked(r)}
+                  onClick={() => favorite(r)}
+                >
+                  <Heart size={17} fill={liked(r) ? "currentColor" : "none"} />
+                </button>
+                <button
+                  className="btn btn-secondary btn-sm enqueue"
+                  title="Add to queue"
+                  aria-label={"Add to queue · " + r.title}
+                  disabled={!p.ready}
+                  onClick={() => p.append([entry(r)])}
+                >
+                  <ListPlus size={16} />
+                  <span>Add to queue</span>
+                </button>
+                <button
+                  className="icon-btn start"
+                  aria-label={"Play now · " + r.title}
+                  title="Play now"
+                  disabled={!p.ready}
+                  onClick={() => p.now(entry(r))}
+                >
+                  <Play size={16} fill="currentColor" />
+                </button>
+              </>
+            ) : busy(r) ? (
+              <button className="btn btn-subtle btn-sm" onClick={() => go("queue")}>
+                Processing
+              </button>
+            ) : (
+              <button className="btn btn-secondary btn-sm" onClick={() => prepare(r)}>
+                Prepare
+              </button>
+            )}
+            <button
+              className="icon-btn"
+              aria-label={"More actions · " + r.title}
+              onClick={() => setItem(r)}
+            >
+              <MoreHorizontal size={19} />
+            </button>
+          </div>
+        );
+      })}
+      {selected && (
+        <Modal title="Song options" close={() => setItem(null)}>
+          <h3>{selected.title}</h3>
+          <p>
+            {[selected.artist, formatAudioSpec(selected), selected.model_name]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <div className="options">
+            {isRecordingReady(selected) && p.ready && (
+              <>
+                <button
+                  onClick={() => {
+                    p.now(entry(selected));
+                    setItem(null);
+                  }}
+                >
+                  <Play size={17} />
+                  Play now
+                </button>
+                <button
+                  onClick={() => {
+                    p.append([entry(selected)], true);
+                    setItem(null);
+                  }}
+                >
+                  <ListStart size={17} />
+                  Play next
+                </button>
+                <button
+                  onClick={() => {
+                    p.append([entry(selected)]);
+                    setItem(null);
+                  }}
+                >
+                  <ListPlus size={17} />
+                  Add to queue
+                </button>
+                <button
+                  onClick={() => {
+                    favorite(selected);
+                    setItem(null);
+                  }}
+                >
+                  <Heart size={17} />
+                  {liked(selected) ? "Remove from favorites" : "Add to favorites"}
+                </button>
+              </>
+            )}
+            <YouTubePreview url={selected.source_url} title={selected.title} pause={p.pause} />
+            <ConfirmButton
+              label="Delete recording"
+              variant="danger"
+              busy={deleting === selected.id}
+              disabled={busy(selected) || !p.ready}
+              confirmLabel="Delete permanently?"
+              onConfirm={async () => {
+                await remove(selected);
+                setItem(null);
+              }}
+            />
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
 }
 
 export default function LibraryView({
-  recordings,
-  jobs,
-  loading,
-  activeRecordingId,
-  deletingRecordingId,
-  player,
-  onPrepareRecording,
-  onDeleteRecording,
-  onGoDiscover,
-  onGoQueue,
-}: LibraryViewProps) {
-  const [filterText, setFilterText] = useState("");
-  const [statusFilter, setStatusFilter] = useState<LibraryFilter>("all");
-
-  const readyRecordings = useMemo(() => recordings.filter(isRecordingReady), [recordings]);
-
-  const filteredRecordings = useMemo(() => {
-    const term = filterText.trim().toLowerCase();
-    return recordings.filter((rec) => {
-      const ready = isRecordingReady(rec);
-      if (statusFilter === "ready" && !ready) return false;
-      if (statusFilter === "unprocessed" && ready) return false;
-      if (!term) return true;
-      return rec.title.toLowerCase().includes(term) || rec.artist.toLowerCase().includes(term);
-    });
-  }, [recordings, filterText, statusFilter]);
-
-  function getActiveJob(recordingId: number): ProcessingJob | undefined {
-    return jobs.find((job) => job.recording_id === recordingId && isJobActive(job));
-  }
-
-  if (loading) {
-    return (
-      <section className="panel">
-        <div className="empty-state" role="status">
-          <span className="spinner spinner-lg" aria-hidden="true" />
-          <h3>Loading your library…</h3>
-        </div>
-      </section>
-    );
-  }
-
-  if (recordings.length === 0) {
-    return (
-      <section className="panel">
-        <div className="empty-state">
-          <div className="empty-icon">
-            <LibraryIcon size={24} />
-          </div>
-          <h3>Your karaoke library is empty</h3>
-          <p>
-            Search YouTube metadata or paste a video URL in Discover to save your first recording.
-          </p>
-          <button type="button" className="btn btn-primary" onClick={onGoDiscover}>
-            <SearchIcon size={15} />
-            <span>Discover songs</span>
-          </button>
-        </div>
-      </section>
-    );
-  }
-
+  songs,
+  collection,
+  filter,
+  setFilter,
+  importFile,
+}: {
+  songs: Recording[];
+  collection: Collection;
+  filter: LibraryFilter;
+  setFilter: (f: LibraryFilter) => void;
+  importFile: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const filtered = songs.filter(
+    (r) => matches(r, q) && (filter === "all" || isRecordingReady(r) === (filter === "ready")),
+  );
   return (
-    <section className="panel library-list-panel" aria-label="Saved recordings">
-      <div className="panel-header">
-        <div>
-          <h2>Recordings</h2>
-          <p className="panel-subtitle">
-            {readyRecordings.length} of {recordings.length} ready for karaoke
-          </p>
-        </div>
-      </div>
-
-      <div className="library-controls">
-        <div className="compact-search">
-          <SearchIcon size={15} className="search-leading-icon" />
-          <label htmlFor="library-filter" className="sr-only">
-            Filter recordings
-          </label>
+    <section>
+      <div className="row-tools library-tools">
+        <label className="local-search">
+          <Search size={16} />
           <input
-            id="library-filter"
+            placeholder="Filter library"
+            aria-label="Filter library"
             type="search"
-            placeholder="Filter library…"
-            value={filterText}
-            onChange={(event) => setFilterText(event.target.value)}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
           />
-        </div>
-
-        <div className="filter-pills" role="tablist" aria-label="Filter by status">
-          {(
-            [
-              { id: "all", label: "All", count: recordings.length },
-              { id: "ready", label: "Ready", count: readyRecordings.length },
-              {
-                id: "unprocessed",
-                label: "Pending",
-                count: recordings.length - readyRecordings.length,
-              },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={statusFilter === tab.id}
-              className={statusFilter === tab.id ? "filter-pill active" : "filter-pill"}
-              onClick={() => setStatusFilter(tab.id)}
-            >
-              <span>{tab.label}</span>
-              <span className="filter-count mono">{tab.count}</span>
-            </button>
-          ))}
-        </div>
+        </label>
+        <button className="btn btn-secondary" onClick={importFile}>
+          <FolderPlus size={16} />
+          Import local file
+        </button>
       </div>
-
-      {filteredRecordings.length === 0 ? (
-        <div className="empty-state empty-compact">
-          <p>No recordings match your current filter.</p>
-        </div>
+      <div className="tabs">
+        {(["all", "ready", "unprocessed"] as const).map((f, i) => (
+          <button key={f} aria-pressed={f === filter} onClick={() => setFilter(f)}>
+            {["All songs", "Ready to sing", "Needs preparation"][i]}
+          </button>
+        ))}
+      </div>
+      {filtered.length ? (
+        <SongRows collection={collection} songs={filtered} />
       ) : (
-        <div className="recording-list">
-          {filteredRecordings.map((recording) => {
-            const ready = isRecordingReady(recording);
-            const activeJob = getActiveJob(recording.id);
-            const isPlaying = activeRecordingId === recording.id;
-
-            return (
-              <article
-                key={recording.id}
-                className={isPlaying ? "recording-row active" : "recording-row"}
-              >
-                <button
-                  type="button"
-                  className="recording-row-main"
-                  disabled={ready && !player.ready}
-                  onClick={() => {
-                    if (ready && player.ready) player.now(entry(recording));
-                    else if (activeJob) onGoQueue();
-                    else onPrepareRecording(recording);
-                  }}
-                >
-                  <div className="recording-thumb-wrap">
-                    {recording.thumbnail_url ? (
-                      <img
-                        src={recording.thumbnail_url}
-                        alt=""
-                        className="recording-thumb"
-                        loading="lazy"
-                      />
-                    ) : (
-                      <div className="recording-thumb thumb-placeholder">
-                        <MusicIcon size={16} />
-                      </div>
-                    )}
-                    {isPlaying && (
-                      <div className="thumb-active-overlay" aria-hidden="true">
-                        <PlayIcon size={14} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="recording-row-copy">
-                    <strong>{recording.title}</strong>
-                    <span>
-                      {recording.artist || "Unknown artist"}
-                      {recording.duration ? ` · ${formatDuration(recording.duration)}` : ""}
-                    </span>
-                  </div>
-                </button>
-
-                <div className="recording-row-meta">
-                  <YouTubePreview url={recording.source_url} title={recording.title} pause={player.pause} small />
-                  {ready ? (
-                    <>
-                      <button
-                        className="btn btn-secondary btn-xs"
-                        disabled={!player.ready}
-                        onClick={() => player.append([entry(recording)])}
-                      >
-                        + Queue
-                      </button>
-                      <button
-                        className="btn btn-subtle btn-xs"
-                        disabled={!player.ready}
-                        onClick={() => player.append([entry(recording)], true)}
-                      >
-                        Play next
-                      </button>
-                    </>
-                  ) : activeJob ? (
-                    <button type="button" className="pill pill-blue pill-btn" onClick={onGoQueue}>
-                      {activeJob.progress}%
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-subtle btn-xs"
-                      onClick={() => onPrepareRecording(recording)}
-                    >
-                      <SparklesIcon size={12} />
-                      <span>Process</span>
-                    </button>
-                  )}
-                  <ConfirmButton
-                    iconOnly
-                    label={`Delete ${recording.title}`}
-                    confirmLabel="Delete?"
-                    busyLabel="Deleting…"
-                    busy={deletingRecordingId === recording.id}
-                    disabled={Boolean(activeJob)}
-                    title={
-                      activeJob
-                        ? "Wait for processing to finish before deleting"
-                        : `Delete ${recording.title}`
-                    }
-                    ariaLabel={`Delete ${recording.title}`}
-                    onConfirm={() => onDeleteRecording(recording)}
-                  />
-                </div>
-              </article>
-            );
-          })}
+        <div className="blank">
+          <Music2 />
+          <strong>{songs.length ? "No songs match this filter" : "Your library is empty"}</strong>
+          <button className="btn btn-secondary" onClick={() => collection.go("discover")}>
+            Find a song
+          </button>
         </div>
       )}
     </section>

@@ -101,11 +101,20 @@ def test_authorized_acquisition_only_requests_audio(tmp_path, monkeypatch):
 
     def download(urls):
         assert urls == ["https://www.youtube.com/watch?v=testembed01"]
+        fake.call_args.args[0]["progress_hooks"][0]({
+            "status": "downloading", "downloaded_bytes": 4, "total_bytes": 16,
+            "speed": 2, "eta": 6,
+        })
         (storage.recording_dir(1) / "source/testembed01.audio.webm").write_bytes(b"fixture")
 
     fake.return_value.__enter__.return_value.download.side_effect = download
     service = acquisition.AcquisitionService()
-    source = service.download("https://youtu.be/testembed01", 1)
+    events = []
+    source = service.download(
+        "https://youtu.be/testembed01", 1,
+        lambda percent, **detail: events.append((percent, detail)),
+    )
+    assert events[0] == (25, dict(downloaded=4, total=16, speed=2, eta_seconds=6))
     assert source.name == "testembed01.audio.webm"
     assert fake.call_args.args[0]["format"] == "bestaudio"
     assert service.download("https://youtu.be/testembed01", 1) == source
