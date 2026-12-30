@@ -33,7 +33,7 @@ cd AIO-Karaoke
 
 On Windows you can also double-click `run-webui.bat`. Both launchers detect Python, run setup on first use, and open the studio in the browser. Keep the terminal open while the studio is running.
 
-To update an existing installation, double-click `update.bat` on Windows or run `./run-webui.sh --update` on Linux or macOS. Setup fast-forwards the current Git branch from its upstream, updates the core Python packages, and rebuilds the frontend. It skips the pull when the checkout has local edits or no upstream. Stop the running server before updating.
+To update an existing installation, double-click `update.bat` on Windows or run `./update.sh` on Linux or macOS. Setup fast-forwards the current Git branch from its upstream, updates the core Python packages, and rebuilds the frontend. It skips the pull when the checkout has local edits or no upstream. Stop the running server before updating.
 
 On a headless server, start setup with `python3 karaoke.py setup` and open the printed address from a browser. For later launches, use `python3 karaoke.py start` or `py -3.12 karaoke.py start`.
 

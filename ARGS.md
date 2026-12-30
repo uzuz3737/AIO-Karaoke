@@ -55,7 +55,7 @@ Each row is a separate task. Use the column for your system.
 | Task | Linux and macOS | Windows PowerShell |
 | --- | --- | --- |
 | Open the studio with automatic first-time setup | `./run-webui.sh` | `.\run-webui.bat` |
-| Pull updates, rebuild and open the studio | `./run-webui.sh --update` | `.\update.bat` |
+| Pull updates, rebuild and open the studio | `./update.sh` | `.\update.bat` |
 | Repair missing tools | `python3 karaoke.py doctor --fix` | `py -3.12 karaoke.py doctor --fix` |
 | Install all four tools locally | `python3 karaoke.py doctor --fix --local-tools` | `py -3.12 karaoke.py doctor --fix --local-tools` |
 | Install and launch with local tools | `python3 karaoke.py setup --local-tools --open` | `py -3.12 karaoke.py setup --local-tools --open` |
