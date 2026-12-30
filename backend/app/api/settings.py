@@ -1,5 +1,6 @@
 import json
 import platform
+import re
 import shutil
 import subprocess
 from importlib.metadata import PackageNotFoundError, version
@@ -117,14 +118,20 @@ def models() -> dict:
 
 @router.post("/models/{key}")
 def install_model(key: str) -> dict:
-    if key not in model_catalog.MODELS:
+    pinned = key in model_catalog.MODELS
+    if not pinned and not re.fullmatch(r"[0-9a-f]{24}", key):
         raise HTTPException(404, "Unknown model")
     if not model_catalog.managed():
         raise HTTPException(409, "The project-managed UVR installation is required")
     try:
-        model_catalog.install(key)
+        if pinned:
+            model_catalog.install(key)
+            return model_catalog.catalog()
+        result = model_catalog.install_catalog_model(key)
     except FileExistsError as exc:
         raise HTTPException(409, "File already exists. Refresh the model list.") from exc
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise HTTPException(502, "Could not download and verify the model.") from exc
-    return model_catalog.catalog()
+    if "error" in result:
+        raise HTTPException(result["status"], result["error"])
+    return model_catalog.catalog(result["models"])

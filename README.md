@@ -113,7 +113,7 @@ For a GPU build or an existing model library, configure `UVR_CLI` or `UVR_PYTHON
 
 Settings changes apply to the next separation. Existing valid stems are reused. The native worker keeps its model until settings change, the worker is cancelled, or it has been idle for five minutes. UVR launches a process per song. Two jobs can prepare media concurrently with one shared inference slot. Set `KARAOKE_PIPELINE_SLOTS=1` before launching for sequential processing.
 
-Open **Settings → Models** to verify the managed Inst HQ 5 or install Inst HQ 4. A successful checksum check confirms the weight file. Choose the model and save the separation settings to use it. The installer leaves files with unexpected checksums in place for manual inspection. External UVR installations keep their own model management.
+Open **Settings → Models** to browse the catalog bundled with the project-managed UVR release. Search by name or filter by architecture and Karaoke compatibility. Classic MDX ONNX and VR PTH models with a vocals/instrumental pair can be installed locally. The installer checks UVR’s model metadata before making the file available. HQ 4 and HQ 5 also have pinned SHA-256 checksums. Select an installed model to save it for future separations. Entries requiring other networks, extra setup, or a publisher login can be browsed in the same tab.
 
 ## Run a session
 
@@ -155,7 +155,7 @@ Search requests metadata only. For authorized processing, the dashboard asks for
 - `GET /api/jobs`, `GET /api/jobs/{id}`.
 - `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry`.
 - `DELETE /api/jobs/finished?confirm=true` — delete only completed, failed, and cancelled jobs.
-- `GET /api/settings/models` checks the pinned project weights. `POST /api/settings/models/hq4` and `POST /api/settings/models/hq5` install missing weights for managed UVR 6.
+- `GET /api/settings/models` lists models and their local status. `POST /api/settings/models/{id}` installs a compatible catalog model in managed UVR 6.
 - `GET /api/settings` — saved model/device preferences and installed versions.
 - `PUT /api/settings` — save `{"engine": "uvr6", "method": "mdx", "model_name": "UVR-MDX-NET Inst HQ 5", "device": "auto"}` for the next separation.
 - `WS /api/jobs/{id}/progress`.

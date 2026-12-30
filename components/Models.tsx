@@ -1,74 +1,200 @@
 import { useEffect, useState } from "react";
 import { requestJson } from "../lib/api";
-type Catalog = { managed: boolean; models: { id: string; name: string; state: string }[] };
+
+type Model = {
+  id: string;
+  name: string;
+  state: string;
+  architecture: string;
+  purpose: string;
+  filename: string;
+  method: "mdx" | "vr" | null;
+  model_name: string | null;
+  alias?: string | null;
+};
+
+type Catalog = { managed: boolean; full_catalog: boolean; models: Model[] };
+
+const labels: Record<string, string> = {
+  verified: "Verified",
+  installed: "Installed",
+  missing: "Available",
+  manual: "Manual download",
+  unsupported: "Use in UVR",
+  "needs setup": "Needs UVR setup",
+  "checksum mismatch": "Checksum mismatch",
+};
+
 export default function Models({
   choose,
   active,
+  method,
 }: {
-  choose: (name: string) => void;
+  choose: (name: string, method: "mdx" | "vr") => Promise<void>;
   active: string;
+  method: string;
 }) {
   const [data, setData] = useState<Catalog | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
-  useEffect(() => {
-    requestJson<Catalog>("/api/settings/models")
-      .then(setData)
-      .catch(() => setError("Could not verify installed models."));
-  }, []);
-  async function install(key: string) {
-    setBusy(key);
+  const [query, setQuery] = useState("");
+  const [architecture, setArchitecture] = useState("");
+  const [compatible, setCompatible] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  async function load() {
+    setLoading(true);
     setError("");
     try {
-      setData(await requestJson<Catalog>("/api/settings/models/" + key, { method: "POST" }));
+      setData(
+        await requestJson<Catalog>("/api/settings/models", {}, "Could not load the model catalog."),
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Installation failed.");
+      setError(err instanceof Error ? err.message : "Could not load the model catalog.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function change(model: Model) {
+    setBusy(model.id);
+    setError("");
+    try {
+      if (model.model_name && model.method) {
+        await choose(model.model_name, model.method);
+      } else {
+        setData(await requestJson<Catalog>("/api/settings/models/" + model.id, { method: "POST" }));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the model.");
     } finally {
       setBusy("");
     }
   }
+
+  const models = data?.models ?? [];
+  const architectures = [...new Set(models.map((model) => model.architecture))].sort();
+  const filtered = models.filter(
+    (model) =>
+      (!architecture || architecture === model.architecture) &&
+      (!compatible || (model.method && model.state !== "manual")) &&
+      [model.name, model.filename, model.architecture, model.purpose]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+
   return (
-    <section className="panel">
-      <h2>UVR 6 models</h2>
-      <p className="panel-subtitle">
-        Install weights in the project folder. Choose a verified model, then save your separation
-        settings.
-      </p>
-      {!data && !error && <p role="status">Checking model files…</p>}
-      {data && !data.managed && (
-        <p>
-          Model installation requires the project-managed UVR 6 environment. Run karaoke.py install
-          or manage external models separately.
+    <section className="panel" aria-label="UVR 6 model catalog">
+      <div className="panel-header">
+        <div>
+          <h2>UVR 6 model catalog</h2>
+          <p className="panel-subtitle">
+            Install classic MDX and VR models that separate vocals and instrumental. Selecting a
+            model saves it for the next separation.
+          </p>
+        </div>
+        <button
+          className="btn btn-secondary btn-sm"
+          disabled={loading || !!busy}
+          onClick={() => void load()}
+        >
+          Refresh
+        </button>
+      </div>
+      {loading && <p role="status">Reading UVR’s catalog and checking local files…</p>}
+      {data && !data.full_catalog && (
+        <p role="status">
+          {data.managed
+            ? "The bundled catalog could not be loaded."
+            : "Run karaoke.py install to set up the project-managed UVR 6 catalog."}
         </p>
       )}
-      {data?.models.map((m) => (
-        <div className="model" key={m.id}>
-          <div>
-            <strong>{m.name}</strong>
-            <small>
-              MDX · {m.state}
-              {data.managed && active === m.name ? " · Selected" : ""}
-            </small>
-          </div>
-          {data.managed &&
-            (m.state === "verified" ? (
-              <button className="btn btn-secondary" onClick={() => choose(m.name)}>
-                Choose model
-              </button>
-            ) : m.state === "missing" ? (
-              <button
-                className="btn btn-primary"
-                disabled={!!busy}
-                onClick={() => void install(m.id)}
+      {error && (
+        <p role="alert" className="notice notice-error">
+          {error}
+        </p>
+      )}
+      {data && (
+        <>
+          <div className="row-tools library-tools">
+            <input
+              className="text-input"
+              type="search"
+              aria-label="Search models"
+              placeholder="Search models"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <label>
+              Architecture{" "}
+              <select
+                value={architecture}
+                onChange={(event) => setArchitecture(event.target.value)}
               >
-                {busy === m.id ? "Installing…" : "Install"}
-              </button>
-            ) : (
-              <span>Move the damaged file aside before reinstalling.</span>
-            ))}
-        </div>
-      ))}
-      {error && <p role="alert">{error}</p>}
+                <option value="">All</option>
+                {architectures.map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={compatible}
+                onChange={(event) => setCompatible(event.target.checked)}
+              />{" "}
+              Karaoke compatible
+            </label>
+          </div>
+          <p className="panel-subtitle" role="status">
+            {filtered.length} of {models.length} models
+          </p>
+          {filtered.map((model) => {
+            const selected =
+              method === model.method && (active === model.model_name || active === model.alias);
+            const canSelect = !!model.model_name;
+            const canInstall = model.state === "missing" && !!model.method;
+            return (
+              <div className="model" key={model.id}>
+                <div>
+                  <strong>{model.name}</strong>
+                  <small>
+                    {[model.architecture, model.purpose, labels[model.state]]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </div>
+                {selected ? (
+                  <span className="pill pill-lime">Selected</span>
+                ) : (
+                  data.managed &&
+                  (canSelect || canInstall) && (
+                    <button
+                      className={canSelect ? "btn btn-secondary" : "btn btn-primary"}
+                      aria-label={(canSelect ? "Select " : "Install ") + model.name}
+                      disabled={!!busy || loading}
+                      onClick={() => void change(model)}
+                    >
+                      {busy === model.id
+                        ? canSelect
+                          ? "Selecting…"
+                          : "Installing…"
+                        : canSelect
+                          ? "Select"
+                          : "Install"}
+                    </button>
+                  )
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
     </section>
   );
 }

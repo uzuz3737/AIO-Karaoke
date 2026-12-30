@@ -230,13 +230,22 @@ export default function SettingsView({
       )}
       {tab === "Models" && (
         <Models
-          active={data.engine === "uvr6" && data.method === "mdx" ? data.model_name : ""}
-          choose={(name) => {
+          active={data.engine === "uvr6" ? data.model_name : ""}
+          method={data.method}
+          choose={async (name, modelMethod) => {
+            const modelDevice = data.engine === "uvr6" ? data.device : "auto";
+            await api.updateSettings(name, modelDevice, "uvr6", modelMethod);
+            setData({
+              ...data,
+              engine: "uvr6",
+              method: modelMethod,
+              device: modelDevice,
+              model_name: name,
+            });
             setEngine("uvr6");
-            setMethod("mdx");
+            setMethod(modelMethod);
             setModelName(name);
-            setDevice("auto");
-            setTab("Separation");
+            setDevice(modelDevice);
           }}
         />
       )}
@@ -304,7 +313,7 @@ export default function SettingsView({
                   <p className="panel-subtitle">
                     {data.info.uvr6 === "not-installed"
                       ? "Run karaoke.py install to set up UVR 6."
-                      : "Open Models to verify or install project-managed MDX weights."}
+                      : "Open Models to verify or install project-managed UVR weights."}
                   </p>
                 </>
               )}

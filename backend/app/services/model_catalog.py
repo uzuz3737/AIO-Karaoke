@@ -1,8 +1,9 @@
-"""The studio only manages pinned MDX files in the project's UVR installation."""
+"""Bridge the studio API to the project-managed UVR installation."""
 
 import hashlib
 import json
 import os
+import subprocess
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -17,10 +18,14 @@ FOLDER = ROOT_DIR / "models/uvr6"
 lock = Lock()
 
 
-def managed() -> bool:
-    python = ROOT_DIR / "engines/uvr6/.venv" / (
+def managed_python() -> Path:
+    return ROOT_DIR / "engines/uvr6/.venv" / (
         "Scripts/python.exe" if os.name == "nt" else "bin/python"
     )
+
+
+def managed() -> bool:
+    python = managed_python()
     return (
         python.is_file()
         and Path(command()[0]) == python
@@ -32,7 +37,7 @@ def target(key: str) -> Path:
     return FOLDER / "MDX_Net_Models" / MODELS[key]["url"].rsplit("/", 1)[-1]
 
 
-def catalog() -> dict:
+def pinned_models() -> list[dict]:
     items = []
     for key, model in MODELS.items():
         path = target(key)
@@ -41,8 +46,44 @@ def catalog() -> dict:
             with path.open("rb") as stream:
                 valid = hashlib.file_digest(stream, "sha256").hexdigest() == model["sha256"]
             state = "verified" if valid else "checksum mismatch"
-        items.append(dict(id=key, name=f"UVR-MDX-NET Inst HQ {key[-1]}", state=state))
-    return {"managed": managed(), "models": items}
+        name = f"UVR-MDX-NET Inst HQ {key[-1]}"
+        items.append(dict(
+            id=key, name=name, model_name=name if state == "verified" else None,
+            state=state, architecture="MDX-Net", method="mdx", purpose="Instrumental",
+            filename=path.name,
+        ))
+    return items
+
+
+def upstream(key: str | None = None) -> dict:
+    args = [str(managed_python()), str(ROOT_DIR / "scripts/uvr_catalog.py")]
+    if key is not None:
+        args.append(key)
+    return json.loads(subprocess.check_output(args, timeout=600 if key else 20))
+
+
+def catalog(items: list[dict] | None = None) -> dict:
+    local = managed()
+    pinned = pinned_models()
+    available = False
+    if local:
+        try:
+            if items is None:
+                items = upstream()["models"]
+            available = True
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            items = []
+    pinned_names = {model["filename"] for model in pinned}
+    return {
+        "managed": local,
+        "full_catalog": available,
+        "models": pinned + [model for model in items or [] if model["filename"] not in pinned_names],
+    }
+
+
+def install_catalog_model(key: str) -> dict:
+    with lock:
+        return upstream(key)
 
 
 def install(key: str) -> None:
