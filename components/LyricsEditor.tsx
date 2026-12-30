@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { API_URL, requestJson } from "../lib/api";
+import { formatDuration } from "../lib/format";
 import { editableWebVtt, type LyricsTrack } from "../lib/lyrics";
 import type { ProcessingJob, Recording } from "../types";
 import Modal from "./Modal";
@@ -15,7 +16,16 @@ type LyricsOptions = {
   mfa_models: AlignmentModel[];
 };
 type LyricsEngine = "whisper" | "whisper-large" | "qwen" | "mfa" | "audioshake";
-type LicensedMatch = { title: string; artist: string; text: string; attribution: string | null };
+type LyricReference = {
+  id?: number;
+  title: string;
+  artist: string;
+  text: string;
+  attribution: string | null;
+  album?: string | null;
+  duration?: number | null;
+};
+type LyricSource = "lrclib" | "musixmatch";
 type YouTubeTrack = { id: string; language: string; automatic: boolean; name: string | null };
 
 const sourceLabels: Record<LyricsTrack["provider"], string> = {
@@ -51,10 +61,12 @@ export default function LyricsEditor({
   const [alignmentModel, setAlignmentModel] = useState("");
   const [aligner, setAligner] = useState<LyricsEngine>("mfa");
   const [reference, setReference] = useState("");
-  const [licensed, setLicensed] = useState<LicensedMatch | null>(null);
+  const [lyricSource, setLyricSource] = useState<LyricSource>("lrclib");
+  const [matches, setMatches] = useState<LyricReference[] | null>(null);
+  const [preview, setPreview] = useState<LyricReference | null>(null);
   const [attribution, setAttribution] = useState("");
-  const [licTitle, setLicTitle] = useState(recording.title);
-  const [licArtist, setLicArtist] = useState(recording.artist);
+  const [lookupTitle, setLookupTitle] = useState(recording.title);
+  const [lookupArtist, setLookupArtist] = useState(recording.artist);
   const [replace, setReplace] = useState(false);
   const [offset, setOffset] = useState("0");
   const [status, setStatus] = useState("");
@@ -142,11 +154,27 @@ export default function LyricsEditor({
     changed();
   }
 
+  async function fetchLyrics() {
+    setMatches(null);
+    setPreview(null);
+    setStatus("Fetching lyrics…");
+    const params = new URLSearchParams({ title: lookupTitle.trim(), artist: lookupArtist.trim() });
+    const source = lyricSource === "musixmatch" ? "/licensed?" : "/reference?";
+    const found = lyricSource === "musixmatch"
+      ? [await requestJson<LyricReference>(lyricsUrl + source + params, {}, "Could not fetch lyrics.")]
+      : await requestJson<LyricReference[]>(lyricsUrl + source + params, {}, "Could not fetch lyrics.");
+    setMatches(found);
+    setPreview(found[0] ?? null);
+    setStatus("");
+  }
+
   const engine = tab === "align" ? aligner : transcriber;
   const models = options?.mfa_models ?? [];
   const savedModel = models.find((item) => item.id === track?.alignment_model);
   const selectedModel = models.find((item) => item.id === alignmentModel) ?? savedModel;
   const enabled = options?.[engine === "whisper-large" ? "whisper" : engine];
+  const canFetchLyrics = !busy && !!lookupTitle.trim() &&
+    (lyricSource === "lrclib" || !!lookupArtist.trim());
   async function queueLyrics() {
     const job = await requestJson<ProcessingJob>(
       lyricsUrl + "/transcribe", {
@@ -363,30 +391,67 @@ export default function LyricsEditor({
           </label>
           {tab === "align" && (
             <>
-              {options?.musixmatch && (
-                <details>
-                  <summary>Find licensed lyrics with Musixmatch</summary>
-                  <div className="row-tools">
-                    <input className="text-input" aria-label="Song title" value={licTitle}
-                      onChange={(event) => setLicTitle(event.target.value)} />
-                    <input className="text-input" aria-label="Artist" value={licArtist}
-                      onChange={(event) => setLicArtist(event.target.value)} />
+              <details>
+                <summary>Fetch lyrics</summary>
+                <div className="settings-form">
+                  {options?.musixmatch && (
+                    <label className="field-group">
+                      Lyrics source
+                      <select className="text-input" value={lyricSource}
+                        onChange={(event) => {
+                          setLyricSource(event.target.value as LyricSource);
+                          setMatches(null);
+                          setPreview(null);
+                        }} disabled={busy}>
+                        <option value="lrclib">LRCLIB</option>
+                        <option value="musixmatch">Musixmatch</option>
+                      </select>
+                    </label>
+                  )}
+                  <div className="row-tools" onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.target as HTMLElement).tagName === "INPUT") {
+                      event.preventDefault();
+                      if (canFetchLyrics) void run(fetchLyrics);
+                    }
+                  }}>
+                    <input className="text-input" aria-label="Song title" placeholder="Song title"
+                      value={lookupTitle} maxLength={250} disabled={busy}
+                      onChange={(event) => setLookupTitle(event.target.value)} />
+                    <input className="text-input" aria-label="Artist" placeholder="Artist"
+                      value={lookupArtist} maxLength={250} disabled={busy}
+                      onChange={(event) => setLookupArtist(event.target.value)} />
                     <button type="button" className="btn btn-secondary"
-                      disabled={busy || !licTitle.trim() || !licArtist.trim()}
-                      onClick={() => void run(async () => {
-                        setLicensed(null);
-                        const q = new URLSearchParams({ title: licTitle.trim(), artist: licArtist.trim() });
-                        setLicensed(await requestJson<LicensedMatch>(lyricsUrl + "/licensed?" + q));
-                      })}>Find match</button>
-                    {licensed && (
-                      <button type="button" className="btn btn-secondary" onClick={() => {
-                        setReference(licensed.text);
-                        setAttribution(licensed.attribution ?? "Musixmatch");
-                      }}>Use {licensed.title} · {licensed.artist}</button>
-                    )}
+                      disabled={!canFetchLyrics}
+                      onClick={() => void run(fetchLyrics)}>Search lyrics</button>
                   </div>
-                </details>
-              )}
+                  {matches?.length === 0 && <p>No matching lyrics found. Try another title or artist.</p>}
+                  {!!matches?.length && (
+                    <div className="lyrics-matches" aria-label="Lyric matches">
+                      {matches.map((match) => (
+                        <button type="button" key={match.id ?? match.title}
+                          className="btn btn-secondary btn-sm" aria-pressed={preview === match}
+                          onClick={() => setPreview(match)}>
+                          {[match.title, match.artist, match.album,
+                            match.duration ? formatDuration(match.duration) : null].filter(Boolean).join(" · ")}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {preview && (
+                    <>
+                      <pre className="lyrics-preview">{preview.text}</pre>
+                      <button type="button" className="btn btn-secondary" disabled={busy}
+                        onClick={() => {
+                          setReference(preview.text);
+                          setAttribution(preview.attribution ?? (lyricSource === "lrclib" ? "LRCLIB" : "Musixmatch"));
+                          setStatus("Lyrics added to the alignment draft.");
+                        }}>
+                        {reference.trim() ? "Replace draft lyrics" : "Use these lyrics"}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </details>
               <label className="field-group">
                 Lyrics in singing order
                 <textarea className="text-input lyrics-text" rows={6} maxLength={20000}

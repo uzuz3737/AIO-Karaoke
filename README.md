@@ -108,7 +108,8 @@ Preparing a YouTube recording checks for captions and keeps any subtitles alread
 - **Import / edit** accepts timed LRC, SRT and WebVTT. Paste text or open a subtitle file. Use **Edit cues** to adjust individual timestamps or lines.
 - **Align lyrics** takes one lyric line per cue on the recording’s vocal stem. Include repeated choruses. Install **Local lyric alignment** from **Settings → Components**, then choose a language or accent in **Alignment model**. Montreal Forced Aligner downloads the chosen model and pronunciation dictionary on first use. The catalog includes Thai, Japanese, Mandarin, Korean, and regional choices for English, Spanish, Portuguese and Vietnamese. Review the lines the aligner could not match.
 - **Transcribe** offers local faster-whisper Small and Large v3 after you install **Lyric transcription**. Install **Qwen3 singing transcription** separately for another local draft option. Model weights download on first use. Qwen timestamps are estimated from vocal phrases and should be reviewed.
-- Set `KARAOKE_MUSIXMATCH_API_KEY` on the server to enable the licensed lyrics lookup in **Align lyrics**. Use a Musixmatch plan that permits full text, storage and display in your app. Check the matched artist and song before using the lyric sheet.
+- Use **Fetch lyrics** inside **Align lyrics** to search LRCLIB by song and artist. Review the recording match and choose **Use these lyrics** to fill the editable alignment draft.
+- Set `KARAOKE_MUSIXMATCH_API_KEY` on the server to add Musixmatch as a source in **Fetch lyrics**. Use a Musixmatch plan that permits full text, storage and display in your app. Check the matched artist and song before using the lyric sheet.
 - Set `KARAOKE_AUDIOSHAKE_API_KEY` on the server to enable optional cloud alignment or transcription. **Send to AudioShake** uploads the prepared vocal stem and any supplied lyrics and can use paid credits. Cancelling in Karaoke stops local tracking. An already submitted task can continue on AudioShake.
 - **Timing offset** shifts the whole track. Positive values display lyrics later. Stage, fullscreen, and TV follow the audio position. Press **C** to toggle subtitles. **Export WebVTT** includes the saved offset.
 
@@ -145,6 +146,7 @@ For an audio-only recording that is already ready, use **More actions → Downlo
 - `PUT /api/recordings/{id}/lyrics` — import timed text.
 - `PATCH /api/recordings/{id}/lyrics` — set `offset_ms`.
 - `GET /api/recordings/{id}/lyrics/search` — timed lyric matches via LRCLIB.
+- `GET /api/recordings/{id}/lyrics/reference` — lyric text matches for alignment.
 - `POST /api/recordings/{id}/lyrics/transcribe` — queue local transcription.
 - `GET /api/recordings/{id}/subtitles.vtt` — export timed subtitles.
 - `GET /api/recordings/{id}/video` — stream a stored source only when it contains a video stream.

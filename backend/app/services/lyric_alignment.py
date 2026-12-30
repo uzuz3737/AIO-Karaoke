@@ -6,9 +6,6 @@ import unicodedata
 from .errors import PipelineError
 from .lyrics import Cue, LyricsTrack
 
-MAX_REFERENCE = 20_000
-
-
 def _normalized(text):
     return "".join(
         char for char in unicodedata.normalize("NFKC", text.casefold())

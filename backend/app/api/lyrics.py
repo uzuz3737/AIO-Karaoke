@@ -13,14 +13,13 @@ from ..schemas import JobRead
 from ..services.alignment_models import PRESETS, model_options
 from ..services.asr import asr_interpreter, mfa_command, qwen_interpreter
 from ..services.errors import PipelineError, YouTubeError
-from ..services.lyric_alignment import MAX_REFERENCE
 from ..services.lyrics_providers import licensed_lyrics
-from .components import require_studio_origin
 from ..services.lyrics import (
-    MAX_OFFSET, MAX_TEXT, LyricsMatch, LyricsTrack, parse_timed_text,
-    read_track, save_track, search_lyrics, to_webvtt, track_rows,
+    MAX_OFFSET, MAX_REFERENCE, MAX_TEXT, LyricReference, LyricsMatch, LyricsTrack, parse_timed_text,
+    read_track, save_track, search_lyric_references, search_lyrics, to_webvtt, track_rows,
 )
 from ..services.youtube_captions import fetch_youtube_captions, list_youtube_captions
+from .components import require_studio_origin
 
 router = APIRouter(prefix="/api/recordings", tags=["lyrics"])
 
@@ -154,17 +153,36 @@ async def lookup_lyrics(
     artist: str = Query(default="", max_length=250),
     db: Session = Depends(get_db),
 ):
+    return await _lookup_lrclib(search_lyrics, recording_id, title, artist, db)
+
+
+@router.get("/{recording_id}/lyrics/reference", response_model=list[LyricReference])
+async def lookup_lyric_reference(
+    recording_id: int,
+    request: Request,
+    title: str = Query(min_length=1, max_length=250),
+    artist: str = Query(default="", max_length=250),
+    db: Session = Depends(get_db),
+):
+    require_studio_origin(request)
+    return await _lookup_lrclib(search_lyric_references, recording_id, title, artist, db)
+
+
+async def _lookup_lrclib(search, recording_id: int, title: str, artist: str, db: Session):
+    title = title.strip()
+    if not title:
+        raise HTTPException(422, "Enter a song title.")
     recording = recording_or_404(recording_id, db)
     duration = recording.duration
     # Release the connection while waiting for the public lyric provider.
     db.close()
     try:
-        return await search_lyrics(title.strip(), artist.strip(), duration)
+        return await search(title, artist.strip(), duration)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 429:
             raise HTTPException(429, "LRCLIB is rate limiting requests. Try again later.") from exc
         raise HTTPException(502, "LRCLIB could not complete the search.") from exc
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, ValueError, ImportError) as exc:
         raise HTTPException(502, "Could not reach LRCLIB or read its response.") from exc
 
 

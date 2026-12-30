@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..models import Alignment, Lyrics, Recording
 
 MAX_TEXT = 300_000
+MAX_REFERENCE = 20_000
 MAX_CUES = 3_000
 MAX_TIME = 86_400_000
 MAX_OFFSET = 30_000
@@ -51,6 +52,16 @@ class LyricsMatch(BaseModel):
     artistName: str
     duration: float = Field(ge=0)
     syncedLyrics: str = Field(min_length=1, max_length=MAX_TEXT)
+
+
+class LyricReference(BaseModel):
+    id: int = Field(gt=0)
+    title: str = Field(min_length=1, max_length=500)
+    artist: str = Field(max_length=500)
+    album: str | None = Field(default=None, max_length=500)
+    duration: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    text: str = Field(min_length=1, max_length=MAX_REFERENCE)
+    attribution: str = "LRCLIB"
 
 
 def _clean_text(text: str) -> str:
@@ -191,7 +202,7 @@ def to_webvtt(track: LyricsTrack, *, offset_ms: int) -> str:
     return "\n".join(parts)
 
 
-async def search_lyrics(title: str, artist: str, duration: float | None) -> list[LyricsMatch]:
+async def _fetch_lyric_matches(title: str, artist: str) -> list:
     params = {"track_name": title}
     if artist:
         params["artist_name"] = artist
@@ -207,8 +218,12 @@ async def search_lyrics(title: str, artist: str, duration: float | None) -> list
     payload = json.loads(body)
     if not isinstance(payload, list):
         raise ValueError("Invalid response from the lyric provider.")
+    return payload
+
+
+async def search_lyrics(title: str, artist: str, duration: float | None) -> list[LyricsMatch]:
     matches = []
-    for item in payload:
+    for item in await _fetch_lyric_matches(title, artist):
         try:
             matches.append(LyricsMatch.model_validate(item))
         except ValidationError:
@@ -216,3 +231,32 @@ async def search_lyrics(title: str, artist: str, duration: float | None) -> list
     if duration:
         matches.sort(key=lambda match: abs(match.duration - duration))
     return matches[:10]
+
+
+async def search_lyric_references(title: str, artist: str, duration: float | None) -> list[LyricReference]:
+    matches: dict[int, LyricReference] = {}
+    for item in await _fetch_lyric_matches(title, artist):
+        if not isinstance(item, dict) or item.get("instrumental"):
+            continue
+        plain = item.get("plainLyrics")
+        text = plain.strip() if isinstance(plain, str) else ""
+        try:
+            if not text:
+                timed = item.get("syncedLyrics")
+                if not isinstance(timed, str) or not timed.strip() or len(timed) > MAX_TEXT:
+                    continue
+                # Keep repeated lines in performance order and discard the other recording's timing.
+                text = "\n".join(cue.text for cue in parse_timed_text(timed))
+            if any(len(line) > 2000 for line in text.splitlines()):
+                continue
+            match = LyricReference(
+                id=item.get("id"), title=item.get("trackName"), artist=item.get("artistName") or "",
+                album=item.get("albumName"), duration=item.get("duration"), text=text,
+            )
+        except ValueError:
+            continue
+        matches.setdefault(match.id, match)
+    ranked = list(matches.values())
+    if duration:
+        ranked.sort(key=lambda match: abs(match.duration - duration) if match.duration else float("inf"))
+    return ranked[:10]

@@ -321,3 +321,35 @@ def test_alignment_model_picker_queues_the_exact_preset(monkeypatch):
         assert client.get(route).json()["alignment_model"] == "english_uk_mfa"
         with SessionLocal() as db:
             assert db.get(ProcessingJob, job_id).alignment_model == "english_uk_mfa"
+
+
+def test_alignment_lookup_ranks_plain_lyrics_and_unwraps_timed_fallback(monkeypatch):
+    from app.services import lyrics as lyrics_service
+
+    metadata = {"trackName": "Lantern fixture", "artistName": "Fixture Artist"}
+    fetch = AsyncMock(return_value=[
+        {**metadata, "id": 81, "duration": 12,
+         "syncedLyrics": "[00:01.00][00:05.00]Sample refrain\n[00:03.00]Sample verse"},
+        {**metadata, "id": 82, "duration": 7, "albumName": "Fixture session",
+         "plainLyrics": "The sample starts here.\nA second example line.",
+         "syncedLyrics": "[00:01.00]Text from a different cut"},
+        {**metadata, "id": 83, "duration": 7, "instrumental": True, "plainLyrics": "Ignore this"},
+        {**metadata, "id": 84, "duration": 7, "plainLyrics": "x" * 2001},
+    ])
+    monkeypatch.setattr(lyrics_service, "_fetch_lyric_matches", fetch)
+    with TestClient(app) as client:
+        recording = client.post("/api/recordings", json={
+            "title": "Lantern fixture", "source_url": "https://youtu.be/lyricsRef01", "duration": 7,
+        }).json()
+        root = f"/api/recordings/{recording['id']}/lyrics"
+        saved = client.put(root, json={"text": "[00:00.00]Keep the current subtitles"}).json()
+        response = client.get(root + "/reference", params={"title": " Lantern fixture ", "artist": "Fixture Artist"})
+        assert response.status_code == 200, response.text
+        first, second = response.json()
+        assert first["id"] == 82 and first["album"] == "Fixture session"
+        assert first["text"] == "The sample starts here.\nA second example line."
+        assert first["attribution"] == "LRCLIB"
+        assert second["id"] == 81
+        assert second["text"] == "Sample refrain\nSample verse\nSample refrain"
+        assert client.get(root).json() == saved
+        fetch.assert_awaited_once_with("Lantern fixture", "Fixture Artist")
