@@ -54,3 +54,26 @@ def test_managed_catalog_uses_cuda_interpreter(tmp_path, monkeypatch):
     assert uvr.command()[0] == str(cuda)
     assert uvr.command()[1].endswith("uvr_cli.py")
     assert catalog.managed()
+
+
+def test_pinned_transfer_reports_size_and_clears_when_done(tmp_path, monkeypatch):
+    data = b"model fixture"
+    monkeypatch.setattr(catalog, "FOLDER", tmp_path)
+    monkeypatch.setitem(catalog.MODELS, "hq4", {
+        "url": "https://example.invalid/fixture.onnx", "sha256": hashlib.sha256(data).hexdigest(),
+    })
+    samples = []
+
+    class Download(io.BytesIO):
+        headers = {"Content-Length": str(len(data))}
+
+        def read(self, size):
+            samples.append(catalog.transfer_status())
+            return super().read(size)
+
+    monkeypatch.setattr(catalog.urllib.request, "urlopen", lambda *_a, **_kw: Download(data))
+    catalog.install_with_progress("hq4", catalog.install)
+    assert samples[0]["total"] == len(data)
+    assert samples[-1]["downloaded"] == len(data)
+    assert samples[-1]["asset"] == "fixture.onnx"
+    assert catalog.transfer_status() is None

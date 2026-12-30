@@ -1,11 +1,13 @@
 export type Cue = { start_ms: number; end_ms: number; text: string };
 
 export type LyricsTrack = {
-  provider: "import" | "lrclib" | "faster-whisper" | "youtube" | "youtube-auto";
+  provider: "import" | "lrclib" | "faster-whisper" | "youtube" | "youtube-auto" | "qwen" | "mfa" | "audioshake";
   language: string | null;
   source_id: number | null;
   offset_ms: number;
   cues: Cue[];
+  unmatched_lines?: string[];
+  attribution?: string | null;
 };
 
 export function subtitleAt(track: LyricsTrack | null, playbackSeconds: number): string {

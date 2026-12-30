@@ -213,3 +213,70 @@ def test_asr_runner_converts_segments_to_timed_cues(tmp_path, monkeypatch):
         "language": "en",
         "cues": [{"start_ms": 1200, "end_ms": 2250, "text": "The bell rings"}],
     }
+
+
+def test_caption_language_can_replace_a_saved_track(monkeypatch):
+    list_tracks = AsyncMock(return_value=[
+        {"id": "youtube:th", "language": "th", "automatic": False, "name": "Thai"},
+    ])
+    fetch = AsyncMock(return_value=LyricsTrack(
+        provider="youtube", language="th",
+        cues=[Cue(start_ms=100, end_ms=800, text="ตัวอย่าง")],
+    ))
+    monkeypatch.setattr(lyrics_api, "list_youtube_captions", list_tracks)
+    monkeypatch.setattr(lyrics_api, "fetch_youtube_captions", fetch)
+    with TestClient(app) as client:
+        rec = client.post("/api/recordings", json={
+            "title": "Caption chooser", "source_url": "https://youtu.be/lyricsth001",
+        }).json()
+        route = f"/api/recordings/{rec['id']}/lyrics"
+        assert client.get(route + "/youtube").json()[0]["id"] == "youtube:th"
+        client.put(route, json={"text": "[00:00.00]Existing cue"})
+        assert client.post(route + "/youtube", json={"track": "youtube:th"}).status_code == 409
+        assert client.post(route + "/youtube", json={"track": "youtube:th", "replace": True}).json()["language"] == "th"
+        fetch.assert_awaited_once_with(rec["source_url"], "youtube:th")
+
+
+def test_thai_alignment_retains_original_lines_and_marks_missing_words():
+    from app.services.lyric_alignment import thai_track
+
+    track = thai_track("ฟังเพลง!\nคืนนี้\nเดินทางใหม่", {
+        "tiers": {"words": {"entries": [[0.1, 0.4, "ฟัง"], [0.4, 0.8, "เพลง"], [1.0, 2.0, "คืนนี้"]]}},
+    })
+    assert [(cue.start_ms, cue.end_ms, cue.text) for cue in track.cues] == [
+        (100, 800, "ฟังเพลง!"), (1000, 2000, "คืนนี้"),
+    ]
+    assert track.unmatched_lines == ["เดินทางใหม่"]
+
+
+def test_lyrics_engine_options_and_cloud_upload_opt_in(monkeypatch):
+    monkeypatch.setenv("KARAOKE_AUDIOSHAKE_API_KEY", "private-test-key")
+    monkeypatch.setattr(lyrics_api, "qwen_interpreter", lambda: None)
+    with TestClient(app) as client:
+        options = client.get("/api/recordings/lyrics/options")
+        assert options.status_code == 200
+        assert options.json()["audioshake"] and not options.json()["qwen"]
+        assert "private-test-key" not in options.text
+        rec = client.post("/api/recordings", json={
+            "title": "Cloud opt-in fixture", "source_url": "https://youtu.be/cloudsong01",
+        }).json()
+        recording_id = rec["id"]
+        stem = ensure_recording_dirs(recording_id) / "vocals/fixture.wav"
+        make_wav(stem)
+        with SessionLocal() as db:
+            db.get(Recording, recording_id).vocals_path = str(stem)
+            db.commit()
+        url = f"/api/recordings/{recording_id}/lyrics/transcribe"
+        assert client.post(url, json={"engine": "audioshake"}).status_code == 422
+        assert client.post(url, json={"engine": "qwen"}).status_code == 503
+        assert client.post(url, json={"engine": "mfa"}).status_code == 422
+        assert client.post(url, json={"engine": "audioshake", "allow_cloud": True},
+                           headers={"Origin": "https://outside.invalid"}).status_code == 403
+        provider = AsyncMock(return_value=LyricsTrack(
+            provider="audioshake", cues=[Cue(start_ms=0, end_ms=400, text="Fixture")],
+        ))
+        monkeypatch.setattr(pipeline_module, "cloud_captions", provider)
+        job = client.post(url, json={"engine": "audioshake", "allow_cloud": True, "text": "Fixture"}).json()
+        assert wait_for_job(client, job["id"])["status"] == "completed"
+        assert provider.call_args.args[:3] == (stem, "Fixture", None)
+        assert client.get(f"/api/recordings/{recording_id}/lyrics").json()["provider"] == "audioshake"

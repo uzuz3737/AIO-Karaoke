@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp, BookmarkPlus, LibraryBig, Repeat2, Shuffle, SkipForward, Timer } from "lucide-react";
 import { useState } from "react";
 import type { Playback } from "../hooks/usePlayback";
 import { formatDuration } from "../lib/format";
@@ -8,8 +9,10 @@ export default function Setlist({
   player: p,
   library,
   lists = false,
+  openPlaylists,
 }: {
   lists?: boolean;
+  openPlaylists?: () => void;
   player: Playback;
   library: () => void;
 }) {
@@ -36,84 +39,56 @@ export default function Setlist({
       {!lists ? (
         <section className="panel">
           <div className="panel-header">
-            <div>
-              <h2>Up next</h2>
-              <p className="panel-subtitle">
-                {queue.length} queued ·{" "}
-                {formatDuration(queue.reduce((a, e) => a + (p.find(e)?.duration ?? 0), 0))}{" "}
-                remaining in queue
-              </p>
+            <h2>Up next <small className="mono">{queue.length}</small></h2>
+            <div className="row-tools">
+              <button className="icon-btn" aria-label="Add songs" title="Add songs" onClick={library}>
+                <LibraryBig size={17} />
+              </button>
+              {openPlaylists && (
+                <button className="icon-btn" aria-label="Save as playlist" title="Save as playlist"
+                  onClick={openPlaylists}>
+                  <BookmarkPlus size={17} />
+                </button>
+              )}
             </div>
-            <button className="btn btn-primary" onClick={library}>
-              Add songs
-            </button>
           </div>
-          {p.recording && (
-            <div className="now">
-              <small>
-                {[p.playing ? "Playing" : "Selected", current?.singer].filter(Boolean).join(" · ")}
-              </small>
-              <strong>{p.recording.title}</strong>
-            </div>
-          )}
-          <div className="row-tools">
-            <button
-              className="btn btn-secondary btn-sm"
-              disabled={!p.next}
-              onClick={() => p.advance()}
-            >
-              {p.recording ? "Skip to next" : "Start queue"}
+          <div className="row-tools setlist-controls" aria-label="Queue controls">
+            <button className="icon-btn" aria-label={p.recording ? "Skip to next" : "Start queue"}
+              title={p.recording ? "Skip to next" : "Start queue"}
+              disabled={!p.next} onClick={() => p.advance()}>
+              <SkipForward size={17} />
             </button>
-            <button
-              className="btn btn-secondary btn-sm"
-              disabled={queue.length < 2}
-              onClick={shuffle}
-            >
-              Shuffle
+            <button className="icon-btn" aria-label="Shuffle" title="Shuffle"
+              disabled={queue.length < 2} onClick={shuffle}>
+              <Shuffle size={17} />
             </button>
-            <label>
-              Repeat{" "}
-              <select
-                value={repeat}
-                onChange={(e) => p.update({ repeat: e.target.value as typeof repeat })}
-              >
+            <label title="Repeat">
+              <Repeat2 size={17} aria-hidden="true" />
+              <select aria-label="Repeat" value={repeat}
+                onChange={(e) => p.update({ repeat: e.target.value as typeof repeat })}>
                 <option value="off">Off</option>
                 <option value="one">Song</option>
                 <option value="all">Queue</option>
               </select>
             </label>
-            <label>
-              Countdown{" "}
-              <select
-                value={countdown}
-                onChange={(e) => p.update({ countdown: Number(e.target.value) })}
-              >
-                {[0, 3, 5, 10].map((n) => (
-                  <option key={n} value={n}>
-                    {n ? n + "s" : "Off"}
-                  </option>
-                ))}
+            <label title="Countdown">
+              <Timer size={17} aria-hidden="true" />
+              <select aria-label="Countdown" value={countdown}
+                onChange={(e) => p.update({ countdown: Number(e.target.value) })}>
+                {[0, 3, 5, 10].map((n) => <option key={n} value={n}>{n ? n + "s" : "Off"}</option>)}
               </select>
             </label>
             {!!queue.length && (
-              <ConfirmButton
-                label="Clear queue"
-                confirmLabel="Clear upcoming songs?"
-                busyLabel="Clearing"
-                onConfirm={() => p.update({ queue: [] })}
-              />
+              <ConfirmButton iconOnly label="Clear queue" confirmLabel="Clear queue?"
+                onConfirm={() => p.update({ queue: [] })} />
             )}
           </div>
-          {!queue.length && (
-            <p className="panel-subtitle">
-              Choose Add to queue in the Library to line up your next song.
-            </p>
-          )}
+          {!queue.length && <p className="panel-subtitle">Queue is empty.</p>}
           {queue.map((item, i) => {
             const rec = p.find(item);
             return (
               <div
-                className="set-row"
+                className="set-row queue-song"
                 key={i}
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData("application/x-karaoke", String(i))}
@@ -124,9 +99,9 @@ export default function Setlist({
                   if (Number.isInteger(index)) move(index, i);
                 }}
               >
-                <span className="mono">{i + 1}</span>
                 <button
                   className="icon-btn"
+                  title="Play now"
                   aria-label={"Play " + rec?.title}
                   disabled={!rec}
                   onClick={() =>
@@ -163,7 +138,7 @@ export default function Setlist({
                     disabled={!i}
                     onClick={() => move(i, i - 1)}
                   >
-                    ↑
+                    <ArrowUp size={15} />
                   </button>
                   <button
                     className="icon-btn"
@@ -171,7 +146,7 @@ export default function Setlist({
                     disabled={i === queue.length - 1}
                     onClick={() => move(i, i + 1)}
                   >
-                    ↓
+                    <ArrowDown size={15} />
                   </button>
                   <button
                     className="icon-btn"

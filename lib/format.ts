@@ -52,6 +52,10 @@ export function formatStageLabel(value: string): string {
   if (value === "waiting_for_asr") return "Waiting for transcription";
   if (value === "loading_asr") return "Loading speech model";
   if (value === "transcribing_lyrics") return "Transcribing vocal stem";
+  if (value === "aligning_lyrics") return "Aligning lyrics to the vocal stem";
+  if (value === "uploading_vocals") return "Uploading vocals to AudioShake";
+  if (value === "waiting_for_audioshake") return "Waiting for AudioShake";
+  if (value === "reading_audioshake_subtitles") return "Reading AudioShake subtitles";
   if (value === "acquiring_video") return "Downloading stage video";
   if (value === "loading_model") {
     return "Loading separation model (first run may download ~913 MB)…";

@@ -89,7 +89,7 @@ For a custom GPU build or an existing model library, configure `UVR_CLI` or `UVR
 
 Settings changes apply to the next separation. Existing valid stems are reused. The native worker keeps its model until settings change, the worker is cancelled, or it has been idle for five minutes. UVR launches a process per song. Two jobs can prepare media concurrently with one shared inference slot. Set `KARAOKE_PIPELINE_SLOTS=1` before launching for sequential processing.
 
-Open **Settings → Models** to browse the catalog bundled with the project-managed UVR release. Install public models and their configuration files directly into the local UVR model folders. Entries behind a publisher login link to the publisher. Download and import those files through UVR. Classic MDX, VR, compatible RoFormer and Demucs models can be selected for the next karaoke separation. UVR's model metadata and configuration determine whether an installed model produces a vocals/instrumental pair. Demucs runs with Vocals selected and exports the accompaniment as the second stem. Use specialty models in UVR desktop with `UVR_MODELS_DIR` pointing to the project’s `models/uvr6` folder. HQ 4 and HQ 5 use pinned SHA-256 checksums.
+Open **Settings → Models** to filter by download status and follow file size, speed and ETA during a download. Browse the catalog bundled with the project-managed UVR release. Install public models and their configuration files directly into the local UVR model folders. Entries behind a publisher login link to the publisher. Download and import those files through UVR. Classic MDX, VR, compatible RoFormer and Demucs models can be selected for the next karaoke separation. UVR's model metadata and configuration determine whether an installed model produces a vocals/instrumental pair. Demucs runs with Vocals selected and exports the accompaniment as the second stem. Use specialty models in UVR desktop with `UVR_MODELS_DIR` pointing to the project’s `models/uvr6` folder. HQ 4 and HQ 5 use pinned SHA-256 checksums.
 
 ## Run a session
 
@@ -103,12 +103,14 @@ Open **Settings → Models** to browse the catalog bundled with the project-mana
 
 Open **Lyrics** on Stage or **More actions → Lyrics and subtitles** in the Library.
 
-Preparing a YouTube recording automatically checks for timed captions. Karaoke prefers creator captions and uses YouTube auto-captions when needed. It keeps any subtitles you already saved. For an existing recording without subtitles, use **Import YouTube captions** under **Import / edit**.
+Preparing a YouTube recording checks for captions and keeps any subtitles already saved. To choose a different track, use **Import / edit → YouTube captions**, then select the language. The picker distinguishes creator captions from auto-captions.
 
-1. **Import / edit** accepts timed LRC, SRT and WebVTT. Paste text or open a subtitle file. Use **Edit cues** to correct individual timestamps or lines.
-2. **Find lyrics** searches [LRCLIB](https://lrclib.net/docs) by title and artist and sorts timed results by closeness to the recording length. Preview and save the matching version. Search sends song metadata to LRCLIB. Some recordings may have no timed match or may use a different edit of the song.
-3. **Transcribe** uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on the prepared vocal stem. Install **Lyric transcription** in **Settings → Components**. For headless installs, use `python3 karaoke.py install --asr`. The first job downloads the multilingual Small model into `models/asr/`. Audio is processed locally. The job runs on CPU and appears in Processing. Leave language blank to detect it, or enter a code such as `th` or `en`. Review the generated words and timing before singing.
-4. **Timing offset** shifts the whole track. Positive values display lyrics later. Subtitles follow the audio position on Stage, fullscreen and TV. Press **C** to toggle subtitles in either window. **Export WebVTT** includes the saved offset.
+- **Import / edit** accepts timed LRC, SRT and WebVTT. Paste text or open a subtitle file. Use **Edit cues** to adjust individual timestamps or lines.
+- **Align lyrics** takes one lyric line per cue on the recording’s vocal stem. Include repeated choruses. Install **Thai lyric alignment** from **Settings → Components** for local Thai alignment with Montreal Forced Aligner. Review the lines the aligner could not match.
+- **Transcribe** offers local faster-whisper Small and Large v3 after you install **Lyric transcription**. Install **Qwen3 singing transcription** separately for another local draft option. Model weights download on first use. Qwen timestamps are estimated from vocal phrases and should be reviewed.
+- Set `KARAOKE_MUSIXMATCH_API_KEY` on the server to enable the licensed lyrics lookup in **Align lyrics**. Use a Musixmatch plan that permits full text, storage and display in your app. Check the matched artist and song before using the lyric sheet.
+- Set `KARAOKE_AUDIOSHAKE_API_KEY` on the server to enable optional cloud alignment or transcription. **Send to AudioShake** uploads the prepared vocal stem and any supplied lyrics and can use paid credits. Cancelling in Karaoke stops local tracking. An already submitted task can continue on AudioShake.
+- **Timing offset** shifts the whole track. Positive values display lyrics later. Stage, fullscreen, and TV follow the audio position. Press **C** to toggle subtitles. **Export WebVTT** includes the saved offset.
 
 ## Move a library
 

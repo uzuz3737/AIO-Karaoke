@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { requestJson } from "../lib/api";
+import { formatDuration } from "../lib/format";
 
 type UvrMethod = "mdx" | "vr" | "demucs";
 
@@ -19,6 +20,12 @@ type Model = {
 };
 
 type Catalog = { managed: boolean; full_catalog: boolean; models: Model[] };
+type Transfer = {
+  id: string; elapsed: number; phase?: string; asset?: string; downloaded?: number;
+  total?: number; speed?: number; eta?: number; file_number?: number; file_count?: number;
+};
+const installedStates = new Set(["verified", "installed", "installed for UVR"]);
+const mib = (bytes: number) => (bytes / 1024 ** 2).toFixed(1);
 
 const labels: Record<string, string> = {
   verified: "Verified",
@@ -45,6 +52,8 @@ export default function Models({
   const [query, setQuery] = useState("");
   const [architecture, setArchitecture] = useState("");
   const [compatible, setCompatible] = useState(false);
+  const [availability, setAvailability] = useState("");
+  const [transfer, setTransfer] = useState<Transfer | null>(null);
   const [loading, setLoading] = useState(true);
 
   async function load() {
@@ -63,6 +72,24 @@ export default function Models({
 
   useEffect(() => {
     void load();
+    let live = true;
+    let previous = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const status = await requestJson<Transfer | null>("/api/settings/models/progress");
+        if (!live) return;
+        setTransfer(status);
+        if (previous && !status) void load();
+        previous = !!status;
+      } catch {
+        // Retry after a transient connection error.
+      } finally {
+        if (live) timer = setTimeout(poll, previous ? 700 : 1400);
+      }
+    }
+    void poll();
+    return () => { live = false; clearTimeout(timer); };
   }, []);
 
   async function change(model: Model) {
@@ -86,6 +113,7 @@ export default function Models({
   const filtered = models.filter(
     (model) =>
       (!architecture || architecture === model.architecture) &&
+      (!availability || installedStates.has(model.state) === (availability === "installed")) &&
       (!compatible || (model.method && model.state !== "manual")) &&
       [model.name, model.filename, model.architecture, model.network, model.purpose]
         .join(" ")
@@ -124,6 +152,23 @@ export default function Models({
           {error}
         </p>
       )}
+      {transfer && (
+        <div className="notice notice-info component-progress">
+          <div role="status">
+            <strong>{transfer.phase === "finalize" ? "Finishing installation" : "Downloading model"}</strong>
+            {transfer.asset && <span className="component-progress-asset">{transfer.asset}</span>}
+          </div>
+          <progress aria-label="Model download progress" max={transfer.total || 1}
+            value={transfer.phase === "download" && transfer.total ? transfer.downloaded : undefined} />
+          <div className="component-progress-metrics">
+            {transfer.downloaded != null && <span>{mib(transfer.downloaded)}{transfer.total ? ` / ${mib(transfer.total)}` : ""} MiB</span>}
+            {!!transfer.speed && <span>{mib(transfer.speed)} MiB/s</span>}
+            {transfer.eta != null && <span>Est. {formatDuration(transfer.eta)} left</span>}
+            {transfer.file_count && transfer.file_count > 1 && <span>File {transfer.file_number} of {transfer.file_count}</span>}
+            <span>Elapsed {formatDuration(transfer.elapsed)}</span>
+          </div>
+        </div>
+      )}
       {data && (
         <>
           <div className="row-tools library-tools">
@@ -135,6 +180,14 @@ export default function Models({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
+            <label>
+              Download status{" "}
+              <select value={availability} onChange={(event) => setAvailability(event.target.value)}>
+                <option value="">All</option>
+                <option value="installed">Downloaded</option>
+                <option value="other">Not downloaded</option>
+              </select>
+            </label>
             <label>
               Architecture{" "}
               <select
@@ -200,7 +253,7 @@ export default function Models({
                     <button
                       className={canSelect ? "btn btn-secondary" : "btn btn-primary"}
                       aria-label={(canSelect ? "Select " : "Install ") + model.name}
-                      disabled={!!busy || loading}
+                      disabled={!!busy || !!transfer || loading}
                       onClick={() => void change(model)}
                     >
                       {busy === model.id

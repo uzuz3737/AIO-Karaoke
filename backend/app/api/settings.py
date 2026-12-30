@@ -124,9 +124,14 @@ def install_model(key: str) -> dict:
     if not maintenance.acquire(blocking=False):
         raise HTTPException(409, "Wait for component or model maintenance to finish.")
     try:
-        return _install_model(key)
+        return model_catalog.install_with_progress(key, _install_model)
     finally:
         maintenance.release()
+
+
+@router.get("/models/progress")
+def model_progress() -> dict | None:
+    return model_catalog.transfer_status()
 
 
 def _install_model(key: str):

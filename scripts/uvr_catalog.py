@@ -7,6 +7,11 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+if __package__:
+    from .install_progress import report
+else:
+    from install_progress import report
+
 from uvr6 import constants as uv
 from uvr6.inference import variants
 from uvr6.models import catalog, model_catalog
@@ -157,8 +162,15 @@ def install(entry, paths, metadata):
                 file.url, Path(temp) / str(index) / file.name,
                 expected_size=file.expected_size, checksum=file.checksum,
                 max_bytes=2 * 1024**2 if file.kind == "config" else 8 * 1024**3,
+                file_index=index, file_count=len(pending),
+                progress=lambda sample: report(
+                    "download", asset=sample.file_name, downloaded=sample.bytes_done,
+                    total=sample.bytes_total, speed=sample.speed_bps, eta=sample.eta_seconds,
+                    file_number=index + 1, file_count=len(pending),
+                ),
             )
             staged.append((part, dest))
+        report("finalize")
         published = []
         try:
             for part, dest in staged:

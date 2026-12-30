@@ -317,7 +317,7 @@ export default function Dashboard() {
       void load({ silent: true });
       setLyricsRevision((revision) => revision + 1);
       if (completedJob.kind === "transcription") {
-        showNotice("success", "Transcription ready. Review it under Lyrics and subtitles.");
+        showNotice("success", "Timed lyrics ready. Review them under Lyrics and subtitles.");
         return;
       }
       if (completedJob.recording_id !== null) {
@@ -344,7 +344,7 @@ export default function Dashboard() {
           showNotice(
             "error",
             job.kind === "transcription"
-              ? "Lyrics transcription failed."
+              ? "Lyrics job failed."
               : "Song preparation failed.",
             "View processing",
             () => navigate("queue"),
@@ -413,7 +413,8 @@ export default function Dashboard() {
   const favorites = player.session.favorites.flatMap((e) => player.find(e) ?? []);
   const local = query.trim() ? recordings.filter((r) => matches(r, query)) : [];
   const importFile = () => setImporting(true);
-  const setlist = <Setlist player={player} library={() => navigate("library")} />;
+  const setlist = <Setlist player={player} library={() => navigate("library")}
+    openPlaylists={() => navigate("playlists")} />;
   const list = activeView === "favorites" ? favorites : recent;
   const stage = activeView === "stage" && !!player.recording;
   return (
@@ -642,9 +643,6 @@ export default function Dashboard() {
         {showDock && (
           <aside className="dock" aria-label="Playback queue">
             {setlist}
-            <button className="btn btn-ghost" onClick={() => navigate("playlists")}>
-              Save as playlist
-            </button>
           </aside>
         )}
       </div>
@@ -694,7 +692,7 @@ export default function Dashboard() {
           jobQueued={(job) => {
             setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
             setLyricsRecording(null);
-            showNotice("info", "Lyrics transcription queued.", "View processing", () =>
+            showNotice("info", "Lyrics job queued.", "View processing", () =>
               navigate("queue"),
             );
           }}

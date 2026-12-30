@@ -18,7 +18,7 @@ MAX_TIME = 86_400_000
 MAX_OFFSET = 30_000
 LRC_TIMESTAMP = re.compile(r"\[(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?\]")
 CUE_TIMESTAMP = re.compile(r"(?:(\d{1,3}):)?([0-5]\d):([0-5]\d)[.,](\d{3})")
-Provider = Literal["import", "lrclib", "faster-whisper", "youtube", "youtube-auto"]
+Provider = Literal["import", "lrclib", "faster-whisper", "youtube", "youtube-auto", "qwen", "mfa", "audioshake"]
 PROVIDERS = get_args(Provider)
 
 
@@ -40,6 +40,8 @@ class LyricsTrack(BaseModel):
     source_id: int | None = None
     offset_ms: int = Field(default=0, ge=-MAX_OFFSET, le=MAX_OFFSET)
     cues: list[Cue] = Field(min_length=1, max_length=MAX_CUES)
+    attribution: str | None = None
+    unmatched_lines: list[str] = Field(default_factory=list)
 
 
 class LyricsMatch(BaseModel):

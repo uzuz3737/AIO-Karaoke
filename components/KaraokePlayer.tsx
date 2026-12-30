@@ -48,6 +48,7 @@ function Deck({
   recording: r,
   active,
   playing,
+  showVideo,
   mode,
   volume,
   guide,
@@ -61,6 +62,7 @@ function Deck({
   recording: Recording;
   active: boolean;
   playing: boolean;
+  showVideo: boolean;
   mode: AudioMode;
   volume: number;
   guide: number;
@@ -84,7 +86,7 @@ function Deck({
     cb.current = { blocked, failed };
   });
   useEffect(() => {
-    const media = Array.from(root.current!.querySelectorAll<HTMLMediaElement>("audio,video"));
+    const media = Array.from(root.current!.querySelectorAll<HTMLMediaElement>("audio"));
     const clock = media[0];
     if (!active || !playing) return;
     if (unavailable) {
@@ -96,7 +98,7 @@ function Deck({
     for (const el of media) {
       if (el.error) continue;
       void el.play().catch((error) => {
-        if (disposed || error.name === "AbortError" || el.tagName === "VIDEO") return;
+        if (disposed || error.name === "AbortError") return;
         if (error.name === "NotAllowedError") cb.current.blocked();
         else if (el === clock) setBroken(true);
       });
@@ -123,20 +125,25 @@ function Deck({
     if (!active) return;
     const v = root.current?.querySelector("video"),
       clock = root.current?.querySelector("audio");
-    if (v?.readyState && clock) v.currentTime = Math.max(0, clock.currentTime + offset / 1000);
-  }, [active, offset]);
+    if (!v || !clock) return;
+    if (showVideo && v.readyState) sync(clock, true);
+    else v.pause();
+  }, [active, offset, showVideo, playing]);
   function sync(clock: HTMLAudioElement, force = false) {
     if (!active) return;
     onTime(clock.currentTime);
     root.current?.querySelectorAll<HTMLMediaElement>("audio,video").forEach((el) => {
       if (el === clock || el.error || !el.readyState) return;
-      const target = clock.currentTime + (el.tagName === "VIDEO" ? offset / 1000 : 0);
+      const isVideo = el.tagName === "VIDEO";
+      if (isVideo && !showVideo) return;
+      const target = clock.currentTime + (isVideo ? offset / 1000 : 0);
       if (target < 0) {
         el.pause();
-        el.currentTime = 0;
+        if (el.currentTime) el.currentTime = 0;
         return;
       }
-      if (force || Math.abs(el.currentTime - target) > 0.1) el.currentTime = target;
+      if (force || Math.abs(el.currentTime - target) > (isVideo ? 0.35 : 0.1)) el.currentTime = target;
+      if (clock.paused) el.pause();
       if (!clock.paused && !el.ended && el.paused) void el.play().catch(() => {});
     });
   }
@@ -175,7 +182,7 @@ function Deck({
           muted
           playsInline
           className="stage-video"
-          preload="auto"
+          preload={showVideo ? "auto" : "metadata"}
           src={api.videoUrl(r.id)}
           poster={r.thumbnail_url ?? undefined}
           onLoadedData={() => {
@@ -235,6 +242,10 @@ export default function KaraokePlayer({
   }, [recordingId, lyricsRevision]);
   const sourceVideo = useCallback(
     () => root.current?.querySelector<HTMLVideoElement>('[data-active="true"] video'),
+    [],
+  );
+  const sourceClock = useCallback(
+    () => root.current?.querySelector<HTMLAudioElement>('[data-active="true"] audio'),
     [],
   );
 
@@ -314,10 +325,6 @@ export default function KaraokePlayer({
     };
   }, []);
   useEffect(() => {
-    if (!r) tvRef.current?.close();
-  }, [r]);
-
-  useEffect(() => {
     if (!r) return;
     function keys(event: KeyboardEvent) {
       if (document.querySelector("dialog[open]")) return;
@@ -344,18 +351,20 @@ export default function KaraokePlayer({
   const tvDisplay =
     tv &&
     !tv.closed &&
-    r &&
     createPortal(
       <TvStage
         win={tv}
         recording={r}
         sourceVideo={sourceVideo}
+        sourceClock={sourceClock}
+        clockKey={p.turn}
+        offset={offset}
         shortcuts={{ toggle: p.toggle, switchMix, toggleCaptions }}
         caption={caption}
         captionsEnabled={captions}
         hasLyrics={hasLyrics}
         playing={p.playing}
-        currentTitle={[singer, r.title].filter(Boolean).join(" · ")}
+        currentTitle={r ? [singer, r.title].filter(Boolean).join(" · ") : "Waiting for a song"}
         nextTitle={
           p.delay
             ? "Starting in " + p.delay
@@ -398,6 +407,7 @@ export default function KaraokePlayer({
                   recording={song}
                   active={!i}
                   playing={p.playing}
+                  showVideo={!compact && !i}
                   mode={mode}
                   volume={muted ? 0 : volume}
                   guide={guide}

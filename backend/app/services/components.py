@@ -12,12 +12,12 @@ import tempfile
 from threading import Lock
 from time import monotonic
 
-from .asr import asr_interpreter, managed_asr_python
+from .asr import asr_interpreter, managed_asr_python, mfa_command, qwen_interpreter
 from .storage import ROOT_DIR, STORAGE_DIR
 from .uvr import command as uvr_command, managed_interpreters
 
 maintenance = Lock()
-COMPONENTS = ("media", "uvr", "uvr-cuda", "asr")
+COMPONENTS = ("media", "uvr", "uvr-cuda", "asr", "qwen", "mfa")
 
 
 def target():
@@ -48,6 +48,10 @@ def status_rows():
     gpu_available = cuda.is_file() and (cuda.parents[1] / ".ready").is_file()
     managed_asr = managed_asr_python()
     asr = asr_interpreter()
+    qwen = qwen_interpreter()
+    aligner = mfa_command()
+    mfa_managed = (ROOT_DIR / "engines/mfa").is_dir()
+    python_supported = sys.version_info[:2] in {(3, 11), (3, 12)}
     return [
         dict(id="media", installed=ffmpeg_ready or managed_media,
              managed=managed_media or media.is_dir(),
@@ -61,6 +65,11 @@ def status_rows():
              managed=managed_asr.parents[1].is_dir(), supported=True,
              external=asr is not None and asr != str(managed_asr),
              active=asr is not None),
+        dict(id="qwen", installed=bool(qwen), managed=(ROOT_DIR / "engines/qwen/.venv").is_dir(),
+             supported=python_supported, external=False, active=bool(qwen)),
+        dict(id="mfa", installed=bool(aligner), managed=mfa_managed,
+             supported=build in ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64"),
+             external=False, active=bool(aligner)),
     ]
 
 

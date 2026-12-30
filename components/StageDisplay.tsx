@@ -126,8 +126,11 @@ export function handleStageKey(event: KeyboardEvent, actions: StageShortcuts) {
 
 type TvProps = {
   win: Window;
-  recording: Recording;
+  recording: Recording | undefined;
   sourceVideo: () => HTMLVideoElement | null | undefined;
+  sourceClock: () => HTMLAudioElement | null | undefined;
+  clockKey: number;
+  offset: number;
   shortcuts: Omit<StageShortcuts, "fullscreen">;
   playing: boolean;
   currentTitle: string;
@@ -145,6 +148,9 @@ export function TvStage({
   win,
   recording,
   sourceVideo,
+  sourceClock,
+  clockKey,
+  offset,
   shortcuts,
   playing,
   currentTitle,
@@ -160,16 +166,22 @@ export function TvStage({
   const root = useRef<HTMLDivElement>(null);
   const mirror = useRef<HTMLVideoElement>(null);
   const [showVideo, setShowVideo] = useState(false);
+  const lastSeek = useRef(-Infinity);
+  const playPending = useRef(false);
+  const controls = useRef({ shortcuts, report });
+  controls.current = { shortcuts, report };
   const { full, controlsVisible, revealControls } = useStageDisplay(root);
   const fullscreen = () => void toggleFullscreen(root.current, report);
 
   useEffect(() => {
-    function sync() {
+    const clock = sourceClock();
+    let buffering = false;
+    function sync(force = false) {
       if (win.closed || !mirror.current) return;
       const video = mirror.current;
       const original = sourceVideo();
-      const url = original?.currentSrc || original?.src;
-      if (!original || !url) {
+      const url = original?.src;
+      if (!clock || !url) {
         setShowVideo(false);
         video.pause();
         if (video.hasAttribute("src")) {
@@ -181,31 +193,55 @@ export function TvStage({
       if (video.getAttribute("src") !== url) {
         setShowVideo(false);
         video.src = url;
+        lastSeek.current = -Infinity;
       }
       if (video.error || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
       setShowVideo(true);
-      if (Math.abs(video.currentTime - original.currentTime) > 0.16) {
-        video.currentTime = original.currentTime;
+      const target = clock.currentTime + offset / 1000;
+      const drift = target - video.currentTime;
+      const now = performance.now();
+      if (force || (!video.seeking && Math.abs(drift) > 0.65 && now - lastSeek.current > 900)) {
+        video.currentTime = Math.max(0, target);
+        lastSeek.current = now;
       }
-      if (original.paused) video.pause();
-      else if (video.paused) void video.play().catch(() => {});
+      video.playbackRate = Math.abs(drift) < 0.10 ? 1 : Math.min(1.06, Math.max(0.94, 1 + drift / 5));
+      if (clock.paused || buffering || target < 0) video.pause();
+      else if (video.paused && !video.ended && !playPending.current) {
+        playPending.current = true;
+        void video.play().catch(() => {}).finally(() => { playPending.current = false; });
+      }
     }
-    sync();
-    const timer = win.setInterval(sync, 140);
+    const seek = () => sync(true);
+    const refresh = () => sync();
+    const wait = () => { buffering = true; sync(); };
+    const resume = () => { buffering = false; sync(); };
+    const video = mirror.current;
+    clock?.addEventListener("seeked", seek);
+    video?.addEventListener("loadeddata", seek);
+    clock?.addEventListener("pause", refresh);
+    clock?.addEventListener("waiting", wait);
+    clock?.addEventListener("playing", resume);
+    sync(true);
+    const timer = win.setInterval(refresh, 300);
     return () => {
-      if (!win.closed) win.clearInterval(timer);
+      win.clearInterval(timer);
+      clock?.removeEventListener("seeked", seek);
+      video?.removeEventListener("loadeddata", seek);
+      clock?.removeEventListener("pause", refresh);
+      clock?.removeEventListener("waiting", wait);
+      clock?.removeEventListener("playing", resume);
     };
-  }, [sourceVideo, win]);
+  }, [sourceVideo, sourceClock, recording?.id, clockKey, offset, win]);
 
   useEffect(() => {
     const keys = (event: KeyboardEvent) =>
       handleStageKey(event, {
-        ...shortcuts,
-        fullscreen: () => void toggleFullscreen(root.current, report),
+        ...controls.current.shortcuts,
+        fullscreen: () => void toggleFullscreen(root.current, controls.current.report),
       });
     win.addEventListener("keydown", keys);
     return () => win.removeEventListener("keydown", keys);
-  }, [win, shortcuts, report]);
+  }, [win]);
 
   return (
     <div
@@ -231,7 +267,7 @@ export function TvStage({
         hidden={!showVideo}
         onError={() => setShowVideo(false)}
       />
-      {!showVideo && <StageArtwork recording={recording} />}
+      {!showVideo && recording && <StageArtwork recording={recording} />}
       <StageCaption text={caption} />
       <div className="tv-overlay">
         <div className="song-copy">

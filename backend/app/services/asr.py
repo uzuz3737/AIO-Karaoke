@@ -2,11 +2,13 @@ import asyncio
 import json
 from importlib.util import find_spec
 import os
+import signal
 import sys
 import tempfile
 from pathlib import Path
 
 from .errors import CancellationRequested, PipelineError
+from .lyric_alignment import thai_track
 from .lyrics import LyricsTrack
 from .storage import ROOT_DIR
 
@@ -25,6 +27,22 @@ def asr_interpreter() -> str | None:
     return sys.executable if find_spec("faster_whisper") is not None else None
 
 
+def qwen_interpreter() -> str | None:
+    suffix = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    folder = ROOT_DIR / "engines/qwen/.venv"
+    python = folder / suffix
+    return str(python) if python.is_file() and (folder / ".ready").is_file() else None
+
+
+def mfa_command() -> list[str] | None:
+    folder = ROOT_DIR / "engines/mfa"
+    executable = folder / ("micromamba.exe" if os.name == "nt" else "micromamba")
+    if executable.is_file() and (folder / ".ready").is_file() and (folder / "environment/conda-meta/history").is_file():
+        return [str(executable), "--root-prefix", str(ROOT_DIR / "runtime/cache/mamba"),
+                "run", "--prefix", str(folder / "environment"), "python"]
+    return None
+
+
 class Transcriber:
     def __init__(self) -> None:
         self.process: asyncio.subprocess.Process | None = None
@@ -34,30 +52,54 @@ class Transcriber:
         if process is None or process.returncode is not None:
             return
         try:
-            process.terminate()
+            if os.name == "nt":
+                process.terminate()
+            else:
+                os.killpg(process.pid, signal.SIGTERM)
             await asyncio.wait_for(process.wait(), 5)
         except TimeoutError:
             try:
-                process.kill()
+                if os.name == "nt":
+                    process.kill()
+                else:
+                    os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             await process.wait()
         except ProcessLookupError:
             pass
 
-    async def run(self, source: Path, language, progress, should_cancel) -> LyricsTrack:
-        python = asr_interpreter()
-        if not python:
+    async def run(self, source: Path, language, progress, should_cancel, *, engine="whisper", text=None) -> LyricsTrack:
+        aligner = mfa_command() if engine == "mfa" else None
+        python = qwen_interpreter() if engine == "qwen" else asr_interpreter()
+        if engine == "mfa" and not aligner:
+            raise PipelineError("Install Thai lyric alignment in Settings → Components.")
+        if not python and not aligner:
             raise PipelineError("Install the transcription engine in Settings → Components.")
         cache = Path(os.getenv("KARAOKE_ASR_MODELS_DIR", ROOT_DIR / "models/asr")).resolve()
         cache.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="karaoke-asr-") as folder:
             output = Path(folder) / "subtitles.json"
+            env = {**os.environ}
+            if aligner:
+                env["MFA_ROOT_DIR"] = str(ROOT_DIR / "models/mfa")
+            env.pop("KARAOKE_AUDIOSHAKE_API_KEY", None)
+            env.pop("KARAOKE_MUSIXMATCH_API_KEY", None)
+            if aligner:
+                transcript = Path(folder) / "lyrics.lab"
+                transcript.write_text(text, encoding="utf-8")
+                args = [*aligner, str(ROOT_DIR / "backend/app/workers/mfa_runner.py"),
+                        str(source), str(transcript), str(output)]
+            else:
+                worker = "qwen_runner.py" if engine == "qwen" else "asr_runner.py"
+                args = [python, str(ROOT_DIR / "backend/app/workers" / worker),
+                        str(source), str(output), str(cache), language or ""]
+                if engine == "whisper-large":
+                    args.append("large-v3")
             with tempfile.TemporaryFile() as log:
                 try:
                     self.process = await asyncio.create_subprocess_exec(
-                        python, str(ROOT_DIR / "backend/app/workers/asr_runner.py"),
-                        str(source), str(output), str(cache), language or "",
+                        *args, env=env, start_new_session=os.name != "nt",
                         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=log,
                     )
                     async with asyncio.timeout(1800):
@@ -76,9 +118,11 @@ class Transcriber:
                         error = log.read().decode(errors="replace").strip().splitlines()
                         raise PipelineError(f"ASR failed. {error[-1] if error else 'Check the model cache and ASR installation.'}")
                     data = json.loads(output.read_text(encoding="utf-8"))
+                    if aligner:
+                        return thai_track(text, data)
                     if not data.get("cues"):
                         raise PipelineError("No intelligible lyrics were detected in the vocal stem.")
-                    return LyricsTrack(provider="faster-whisper", **data)
+                    return LyricsTrack(provider="qwen" if engine == "qwen" else "faster-whisper", **data)
                 except TimeoutError as exc:
                     raise PipelineError("ASR did not finish within 30 minutes.") from exc
                 finally:

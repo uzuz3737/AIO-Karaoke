@@ -8,10 +8,10 @@ import shutil
 import tempfile
 import venv
 
-from . import local_tools, python_packages, uvr_install
+from . import local_tools, mfa_install, python_packages, uvr_install
 from .install_progress import report
 
-COMPONENTS = ("media", "uvr", "uvr-cuda", "asr")
+COMPONENTS = ("media", "uvr", "uvr-cuda", "asr", "qwen", "mfa")
 
 
 def asr_python(root):
@@ -26,16 +26,21 @@ def component_folder(root, component):
         "uvr": cpu.parents[1],
         "uvr-cuda": cuda.parents[1],
         "asr": asr_python(root).parents[1],
+        "qwen": root / "engines/qwen/.venv",
+        "mfa": root / "engines/mfa",
     }[component]
 
 
 def install_asr(root):
-    python = asr_python(root)
+    install_python_component(root, asr_python(root), "asr")
+
+
+def install_python_component(root, python, name):
     marker = python.parents[1] / ".ready"
     if marker.is_file() and python.is_file():
         return
     venv.create(python.parents[1], with_pip=find_spec("ensurepip") is not None)
-    python_packages.install(root, python, "-r", root / "backend/requirements-asr.txt", phase="asr")
+    python_packages.install(root, python, "-r", root / f"backend/requirements-{name}.txt", phase=name)
     report("finalize")
     marker.touch()
 
@@ -57,6 +62,11 @@ def manage(root, action, component):
         local_tools.ensure_media(root, local=True)
     elif component == "asr":
         install_asr(root)
+    elif component == "qwen":
+        python = folder / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        install_python_component(root, python, "qwen")
+    elif component == "mfa":
+        mfa_install.install(root)
     else:
         uvr_install.ensure(root, gpu=component == "uvr-cuda", standard=component == "uvr")
 

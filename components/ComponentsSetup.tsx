@@ -7,7 +7,7 @@ import { formatDuration } from "../lib/format";
 import ConfirmButton from "./ConfirmButton";
 import Modal from "./Modal";
 
-type ComponentId = "media" | "uvr" | "uvr-cuda" | "asr";
+type ComponentId = "media" | "uvr" | "uvr-cuda" | "asr" | "qwen" | "mfa";
 type Component = {
   id: ComponentId;
   installed: boolean;
@@ -55,6 +55,8 @@ const items = {
     detail: "Generate timed subtitles locally with faster-whisper.",
     icon: Captions,
   },
+  qwen: { title: "Qwen3 singing transcription", detail: "Local 1.7B model. Downloads weights on first use.", icon: Captions },
+  mfa: { title: "Thai lyric alignment", detail: "Time existing Thai lyric lines with Montreal Forced Aligner.", icon: Captions },
 };
 
 const steps: Record<string, string> = {
@@ -65,6 +67,9 @@ const steps: Record<string, string> = {
   torch: "Installing PyTorch",
   uvr_runtime: "Installing UVR 6 dependencies",
   asr: "Installing transcription dependencies",
+  qwen: "Installing Qwen transcription dependencies",
+  aligner: "Installing Montreal Forced Aligner",
+  alignment_model: "Downloading Thai acoustic model and dictionary",
   python_packages: "Installing Python packages",
   check: "Checking installation",
   finalize: "Finishing installation",

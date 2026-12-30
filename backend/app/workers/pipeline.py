@@ -4,7 +4,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,6 +15,7 @@ from ..models import ProcessingJob, Recording, Song
 from ..services.acquisition import AcquisitionService
 from ..services.asr import ASR_NAME, Transcriber
 from ..services.lyrics import save_track, track_rows
+from ..services.lyrics_providers import cloud_captions
 from ..services.audio import CHANNELS, SAMPLE_RATE, AudioInfo, AudioService
 from ..services.errors import AudioError, CancellationRequested, PipelineError, SeparationError, YouTubeError
 from ..services.separation import SeparationService
@@ -240,17 +241,37 @@ class RecordingPipeline:
         source = Path(recording.vocals_path).resolve()
         if not source.is_relative_to(recording_dir(recording.id).resolve()) or not source.is_file():
             raise PipelineError("The prepared vocal stem is missing.")
+        engine = job.lyrics_engine or "whisper"
+        local = engine != "audioshake"
         update(job.id, current_stage="waiting_for_asr", progress=0)
-        async with self._inference_slot(should_cancel):
+        async with self._inference_slot(should_cancel) if local else nullcontext():
             self._check_cancel(should_cancel)
-            self._owner = job.id
+            if local:
+                self._owner = job.id
             try:
                 update(job.id, current_stage="loading_asr", progress=2)
-                track = await self.transcriber.run(
-                    source, job.asr_language,
-                    lambda value: update(job.id, current_stage="transcribing_lyrics", progress=value),
-                    should_cancel,
-                )
+                reference = job.lyric_reference
+                if engine == "audioshake":
+                    def checkpoint(task_id):
+                        with SessionLocal() as db:
+                            current_job = db.get(ProcessingJob, job.id)
+                            if current_job:
+                                current_job.cloud_task_id = task_id
+                                db.commit()
+
+                    track = await cloud_captions(
+                        source, reference, job.asr_language, checkpoint, job.cloud_task_id,
+                        lambda stage, value: update(job.id, current_stage=stage, progress=value),
+                        lambda: self._check_cancel(should_cancel),
+                    )
+                else:
+                    stage = "aligning_lyrics" if engine == "mfa" else "transcribing_lyrics"
+                    track = await self.transcriber.run(
+                        source, job.asr_language,
+                        lambda value: update(job.id, current_stage=stage, progress=value),
+                        should_cancel,
+                        **({"engine": engine, "text": reference} if engine != "whisper" else {}),
+                    )
                 self._check_cancel(should_cancel)
                 with SessionLocal() as db:
                     current = db.get(Recording, recording.id)
@@ -258,10 +279,12 @@ class RecordingPipeline:
                         raise PipelineError("Recording was deleted.")
                     if not job.replace_lyrics and track_rows(db, recording.id):
                         raise PipelineError("Saved lyrics changed. Confirm replacement from the Lyrics dialog.")
-                    save_track(db, current, track, model=ASR_NAME)
+                    track.attribution = job.lyrics_attribution
+                    save_track(db, current, track, model=ASR_NAME if engine == "whisper" else engine)
                 update(job.id, status="completed", current_stage="completed", progress=100)
             finally:
-                self._owner = None
+                if local:
+                    self._owner = None
 
     async def _acquire(self, job_id, recording_id, url, update, should_cancel, *, video=False):
         stage = "acquiring_video" if video else "acquiring_audio"

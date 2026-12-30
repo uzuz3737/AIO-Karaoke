@@ -1467,6 +1467,28 @@ button:disabled {
 .setlist h2 {
   margin-top: 0;
 }
+.setlist h2 small {
+  color: var(--text-muted);
+  font-size: 0.75em;
+}
+.setlist-controls {
+  gap: 6px;
+}
+.setlist .queue-song {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px 10px;
+}
+.queue-song > .text-input {
+  grid-row: 2;
+  grid-column: 2 / -1;
+  justify-self: start;
+  max-width: 100%;
+}
+.queue-song > .row-tools {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
 .setlist .panel-subtitle {
   margin: 10px 0;
 }
@@ -2596,9 +2618,6 @@ details {
 }
 .dock .panel {
   box-shadow: none;
-}
-.dock > .btn {
-  margin-top: 16px;
 }
 .docked {
   padding-bottom: 0;
