@@ -5,10 +5,12 @@ export default function Modal({
   title,
   close,
   children,
+  className,
 }: {
   title: string;
   close: () => void;
   children: ReactNode;
+  className?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -19,7 +21,7 @@ export default function Modal({
   return (
     <dialog
       ref={dialog}
-      className="popup"
+      className={className ? "popup " + className : "popup"}
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault();

@@ -2,7 +2,6 @@ import { Search, Music2 } from "lucide-react";
 import { formatDuration } from "../lib/format";
 import type { Recording, SearchResult } from "../types";
 import { SongRows, type Collection } from "./LibraryView";
-import YouTubePreview from "./YouTubePreview";
 
 export default function SearchView({
   collection,
@@ -68,12 +67,6 @@ export default function SearchView({
                     </span>
                   </div>
                   <div className="row-tools">
-                    <YouTubePreview
-                      small
-                      url={r.url}
-                      title={r.title}
-                      pause={collection.player.pause}
-                    />
                     <button
                       className="btn btn-primary btn-sm"
                       disabled={!!selecting}

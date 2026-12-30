@@ -11,21 +11,24 @@ export type LyricsTrack = {
   alignment_model?: string | null;
 };
 
-export function subtitleAt(track: LyricsTrack | null, playbackSeconds: number): string {
-  if (!track) return "";
-  const time = playbackSeconds * 1000 - track.offset_ms;
+export function cueIndexAt(cues: Cue[], time: number): number {
   let start = 0;
-  let end = track.cues.length;
+  let end = cues.length;
   while (start < end) {
     const middle = Math.floor((start + end) / 2);
-    if (track.cues[middle].start_ms <= time) start = middle + 1;
+    if (cues[middle].start_ms <= time) start = middle + 1;
     else end = middle;
   }
   for (let index = start - 1; index >= 0; index--) {
-    const cue = track.cues[index];
-    if (cue.end_ms > time) return cue.text;
+    if (cues[index].end_ms > time) return index;
   }
-  return "";
+  return -1;
+}
+
+export function subtitleAt(track: LyricsTrack | null, playbackSeconds: number): string {
+  if (!track) return "";
+  const index = cueIndexAt(track.cues, playbackSeconds * 1000 - track.offset_ms);
+  return track.cues[index]?.text ?? "";
 }
 
 export function editableWebVtt(track: LyricsTrack): string {

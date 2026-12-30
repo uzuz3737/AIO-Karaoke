@@ -115,7 +115,7 @@ Preparing a YouTube recording checks for captions and keeps any subtitles alread
 - Use **Fetch lyrics** inside **Align lyrics** to search LRCLIB by song and artist. Review the recording match and choose **Use these lyrics** to fill the editable alignment draft.
 - Set `KARAOKE_MUSIXMATCH_API_KEY` on the server to add Musixmatch as a source in **Fetch lyrics**. Use a Musixmatch plan that permits full text, storage and display in your app. Check the matched artist and song before using the lyric sheet.
 - Set `KARAOKE_AUDIOSHAKE_API_KEY` on the server to enable optional cloud alignment or transcription. **Send to AudioShake** uploads the prepared vocal stem and any supplied lyrics and can use paid credits. Cancelling in Karaoke stops local tracking. An already submitted task can continue on AudioShake.
-- **Timing offset** shifts the whole track. Positive values display lyrics later. Stage, fullscreen, and TV follow the audio position. Press **C** to toggle subtitles. **Export WebVTT** includes the saved offset.
+- **Preview & timing** lets you play the prepared audio or select a cue to jump to its timestamp. Shift the whole track in 100 ms steps or enter an exact **Timing offset**. Positive values display lyrics later. Select **Save timing** to apply the offset to Stage, fullscreen, TV, and WebVTT exports. Press **C** to toggle subtitles on Stage.
 
 ## Move a library
 
@@ -129,11 +129,9 @@ Activate `.venv` and run `uvicorn app.main:app --app-dir backend --reload --port
 
 ## YouTube playback and processing
 
-Choose **YouTube** in Discover, under **More actions** in Library or on Stage to watch the original in an embedded player. This pauses karaoke and streams directly in the browser. Closing the preview unloads it. Use **Open on YouTube** if embedding is unavailable. Watching does not create a processing job or save media to the server.
+When preparing an authorized YouTube source, choose **Audio and stage video (up to 1080p)** to save a browser-compatible MP4. Stage plays the saved video muted and synchronizes it to the local stems. Audio only remains the default. If compatible MP4 video is unavailable, prepare audio only or register a local video you already have.
 
-When preparing an authorized YouTube source, choose **Audio and stage video (up to 1080p)** to save a browser-compatible MP4. Stage plays the saved video muted and synchronizes it to the local stems. Audio only remains the default. If compatible MP4 video is unavailable, use the embed, prepare audio only, or register a local video you already have.
-
-For an audio-only recording that is already ready, use **More actions → Download stage video**. The job reuses the existing stems. Searches and embeds do not save media. Download only sources you have permission to acquire and use. Existing local files can be registered with `local_audio_path`.
+For an audio-only recording that is already ready, use **More actions → Download stage video**. The job reuses the existing stems. Searching YouTube only retrieves recording metadata. Download only sources you have permission to acquire and use. Existing local files can be registered with `local_audio_path`.
 
 ## API
 

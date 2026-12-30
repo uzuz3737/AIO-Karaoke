@@ -11,7 +11,6 @@ import {
   Captions,
 } from "lucide-react";
 import Modal from "./Modal";
-import YouTubePreview from "./YouTubePreview";
 
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -466,7 +465,6 @@ export default function KaraokePlayer({
               <Captions size={18} />
             </button>
           )}
-          <YouTubePreview url={r.source_url} title={r.title} pause={p.pause} />
           <button className="btn btn-secondary btn-sm" onClick={openTV}>
             <Tv size={15} />
             TV display

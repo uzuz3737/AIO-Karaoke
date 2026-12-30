@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AlignLeft, Captions, FileUp, Mic, Timer } from "lucide-react";
 import { API_URL, requestJson } from "../lib/api";
-import { formatDuration } from "../lib/format";
 import { editableWebVtt, type LyricsTrack } from "../lib/lyrics";
 import type { ProcessingJob, Recording } from "../types";
+import LyricsLookup from "./LyricsLookup";
+import LyricsTiming from "./LyricsTiming";
 import Modal from "./Modal";
 
 type Tab = "import" | "align" | "transcribe";
@@ -16,26 +18,37 @@ type LyricsOptions = {
   mfa_models: AlignmentModel[];
 };
 type LyricsEngine = "whisper" | "whisper-large" | "qwen" | "mfa" | "audioshake";
-type LyricReference = {
-  id?: number;
-  title: string;
-  artist: string;
-  text: string;
-  attribution: string | null;
-  album?: string | null;
-  duration?: number | null;
-};
-type LyricSource = "lrclib" | "musixmatch";
 type YouTubeTrack = { id: string; language: string; automatic: boolean; name: string | null };
 
+const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+
+function captionLabel({ name, language, automatic }: YouTubeTrack) {
+  let label = name;
+  if (!label) {
+    try {
+      label = languageNames.of(language) ?? language;
+    } catch {
+      label = language;
+    }
+  }
+  const languageLabel = label && label !== language ? `${label} (${language})` : language;
+  return languageLabel + (automatic ? " · Auto" : "");
+}
+
+const modes = [
+  { id: "import", label: "Import / edit", icon: FileUp },
+  { id: "align", label: "Align lyrics", icon: AlignLeft },
+  { id: "transcribe", label: "Transcribe", icon: Mic },
+] as const;
+
 const sourceLabels: Record<LyricsTrack["provider"], string> = {
-  import: "Local timed text",
+  import: "Timed text",
   lrclib: "LRCLIB",
-  "faster-whisper": "ASR draft",
+  "faster-whisper": "Faster-whisper",
   youtube: "YouTube captions",
   "youtube-auto": "YouTube auto-captions",
-  qwen: "Qwen transcription draft",
-  mfa: "Local forced alignment",
+  qwen: "Qwen draft",
+  mfa: "Local alignment",
   audioshake: "AudioShake",
 };
 
@@ -44,36 +57,38 @@ export default function LyricsEditor({
   close,
   changed,
   jobQueued,
+  pauseStage,
 }: {
   recording: Recording;
   close: () => void;
   changed: () => void;
   jobQueued: (job: ProcessingJob) => void;
+  pauseStage: () => void;
 }) {
   const [track, setTrack] = useState<LyricsTrack | null>(null);
   const [tab, setTab] = useState<Tab>("import");
   const [draft, setDraft] = useState("");
+  const [fileName, setFileName] = useState("");
   const [youtubeTracks, setYouTubeTracks] = useState<YouTubeTrack[] | null>(null);
   const [youtubeChoice, setYouTubeChoice] = useState("");
   const [language, setLanguage] = useState("");
   const [options, setOptions] = useState<LyricsOptions | null>(null);
+  const [optionsError, setOptionsError] = useState(false);
   const [transcriber, setTranscriber] = useState<LyricsEngine>("whisper");
   const [alignmentModel, setAlignmentModel] = useState("");
   const [aligner, setAligner] = useState<LyricsEngine>("mfa");
   const [reference, setReference] = useState("");
-  const [lyricSource, setLyricSource] = useState<LyricSource>("lrclib");
-  const [matches, setMatches] = useState<LyricReference[] | null>(null);
-  const [preview, setPreview] = useState<LyricReference | null>(null);
   const [attribution, setAttribution] = useState("");
-  const [lookupTitle, setLookupTitle] = useState(recording.title);
-  const [lookupArtist, setLookupArtist] = useState(recording.artist);
   const [replace, setReplace] = useState(false);
-  const [offset, setOffset] = useState("0");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  const timedText = useRef<HTMLTextAreaElement>(null);
+  const referenceText = useRef<HTMLTextAreaElement>(null);
+  const timingPanel = useRef<HTMLElement>(null);
   const root = "/api/recordings/" + recording.id;
   const lyricsUrl = root + "/lyrics";
+  const optionsUrl = "/api/recordings/lyrics/options";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -82,19 +97,18 @@ export default function LyricsEditor({
       { signal: controller.signal },
       "Could not load lyrics.",
     )
-      .then((saved) => {
-        setTrack(saved);
-        setOffset(String(saved?.offset_ms ?? 0));
-      })
+      .then(setTrack)
       .catch((err) => {
         if (!controller.signal.aborted) setError(err.message);
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
       });
-    requestJson<LyricsOptions>("/api/recordings/lyrics/options", { signal: controller.signal })
+    requestJson<LyricsOptions>(optionsUrl, { signal: controller.signal })
       .then(setOptions)
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) setOptionsError(true);
+      });
     return () => controller.abort();
   }, [lyricsUrl]);
 
@@ -112,33 +126,55 @@ export default function LyricsEditor({
     }
   }
 
-  async function save(text: string) {
+  function published(saved: LyricsTrack, message: string) {
+    setTrack(saved);
+    setStatus(message);
+    changed();
+  }
+
+  async function saveDraft() {
     const saved = await requestJson<LyricsTrack>(
       lyricsUrl,
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text: draft }),
       },
       "Could not save timed lyrics.",
     );
-    setTrack(saved);
-    setOffset(String(saved.offset_ms));
-    setStatus("Subtitles saved.");
-    changed();
+    published(saved, "Subtitles saved.");
+  }
+
+  async function saveTiming(offset_ms: number) {
+    const saved = await requestJson<LyricsTrack>(
+      lyricsUrl,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ offset_ms }),
+      },
+      "Could not adjust subtitle timing.",
+    );
+    published(saved, "Subtitle timing updated.");
   }
 
   async function loadYouTube() {
     setStatus("Checking YouTube caption languages…");
     const tracks = await requestJson<YouTubeTrack[]>(lyricsUrl + "/youtube");
+    const prior =
+      track &&
+      tracks.find(
+        (item) =>
+          item.language === track.language &&
+          item.automatic === (track.provider === "youtube-auto"),
+      );
     setYouTubeTracks(tracks);
-    setYouTubeChoice(tracks.find((item) => item.language === track?.language &&
-      item.automatic === (track.provider === "youtube-auto"))?.id ?? tracks[0]?.id ?? "");
+    setYouTubeChoice(prior?.id ?? tracks[0]?.id ?? "");
     setStatus("");
   }
 
   async function importYouTube() {
-    setStatus("Checking YouTube captions…");
+    setStatus("Importing YouTube captions…");
     const saved = await requestJson<LyricsTrack>(
       lyricsUrl + "/youtube",
       {
@@ -148,44 +184,50 @@ export default function LyricsEditor({
       },
       "Could not import YouTube captions.",
     );
-    setTrack(saved);
-    setOffset(String(saved.offset_ms));
-    setStatus("YouTube captions imported.");
-    changed();
+    published(saved, "YouTube captions imported.");
   }
 
-  async function fetchLyrics() {
-    setMatches(null);
-    setPreview(null);
-    setStatus("Fetching lyrics…");
-    const params = new URLSearchParams({ title: lookupTitle.trim(), artist: lookupArtist.trim() });
-    const source = lyricSource === "musixmatch" ? "/licensed?" : "/reference?";
-    const found = lyricSource === "musixmatch"
-      ? [await requestJson<LyricReference>(lyricsUrl + source + params, {}, "Could not fetch lyrics.")]
-      : await requestJson<LyricReference[]>(lyricsUrl + source + params, {}, "Could not fetch lyrics.");
-    setMatches(found);
-    setPreview(found[0] ?? null);
-    setStatus("");
+  async function openSubtitleFile(file: File) {
+    if (file.size > 300_000) throw new Error("Choose a subtitle file smaller than 300 KB.");
+    setDraft(await file.text());
+    setFileName(file.name);
+    setStatus("Subtitle file added to the draft.");
   }
 
-  const engine = tab === "align" ? aligner : transcriber;
+  const aligning = tab === "align";
+  const engine = aligning ? aligner : transcriber;
   const models = options?.mfa_models ?? [];
   const savedModel = models.find((item) => item.id === track?.alignment_model);
   const selectedModel = models.find((item) => item.id === alignmentModel) ?? savedModel;
-  const enabled = options?.[engine === "whisper-large" ? "whisper" : engine];
-  const canFetchLyrics = !busy && !!lookupTitle.trim() &&
-    (lyricSource === "lrclib" || !!lookupArtist.trim());
+  const selectedEngineReady = options?.[engine === "whisper-large" ? "whisper" : engine];
+  const canQueue =
+    !busy &&
+    selectedEngineReady &&
+    recording.vocals_path &&
+    (!track || replace) &&
+    (!aligning || reference.trim()) &&
+    (engine !== "mfa" || selectedModel);
+  const trackDescription = track
+    ? [sourceLabels[track.provider], savedModel?.label ?? track.language, track.attribution]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+
   async function queueLyrics() {
     const job = await requestJson<ProcessingJob>(
-      lyricsUrl + "/transcribe", {
+      lyricsUrl + "/transcribe",
+      {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          engine, replace, allow_cloud: engine === "audioshake",
-          language: engine === "mfa" ? selectedModel?.language : language.trim().toLowerCase() || null,
+          engine,
+          replace,
+          allow_cloud: engine === "audioshake",
+          language:
+            engine === "mfa" ? selectedModel?.language : language.trim().toLowerCase() || null,
           alignment_model: engine === "mfa" ? selectedModel?.id : null,
-          text: tab === "align" ? reference.trim() : null,
-          attribution: tab === "align" ? attribution || null : null,
+          text: aligning ? reference.trim() : null,
+          attribution: aligning ? attribution || null : null,
         }),
       },
       "Could not queue the lyrics job.",
@@ -193,328 +235,360 @@ export default function LyricsEditor({
     jobQueued(job);
   }
 
+  function editCues() {
+    if (!track) return;
+    setDraft(editableWebVtt(track));
+    setFileName("");
+    setError("");
+    setStatus("");
+    setTab("import");
+    requestAnimationFrame(() => timedText.current?.focus());
+  }
+
   return (
-    <Modal title="Lyrics and subtitles" close={close}>
-      <h3>{recording.title}</h3>
-      {track && (
-        <section className="lyrics-saved">
-          <p>
-            {track.cues.length} cues · {sourceLabels[track.provider]}
-            {savedModel ? ` · ${savedModel.label}` : track.language && ` (${track.language})`}
-            {track.attribution && <small> · {track.attribution}</small>}
-          </p>
-          {!!track.unmatched_lines?.length && (
-            <details>
-              <summary>{track.unmatched_lines.length} lines need review</summary>
-              <pre className="lyrics-preview">{track.unmatched_lines.join("\n")}</pre>
-            </details>
+    <Modal title="Lyrics and subtitles" className="lyrics-dialog" close={close}>
+      <div className="lyrics-song">
+        <div className="lyrics-art" aria-hidden="true">
+          {recording.thumbnail_url ? (
+            <img src={recording.thumbnail_url} alt="" />
+          ) : (
+            <Captions size={24} />
           )}
-          <div className="row-tools">
-            <a
-              className="btn btn-secondary btn-sm"
-              href={API_URL + root + "/subtitles.vtt"}
-              download
-            >
-              Export WebVTT
-            </a>
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setDraft(editableWebVtt(track));
-                setTab("import");
-              }}
-            >
-              Edit cues
-            </button>
-          </div>
-          <form
-            className="lyrics-offset"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void run(async () => {
-                const saved = await requestJson<LyricsTrack>(
-                  lyricsUrl,
-                  {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ offset_ms: Number(offset) }),
-                  },
-                  "Could not adjust subtitle timing.",
-                );
-                setTrack(saved);
-                setOffset(String(saved.offset_ms));
-                setStatus("Subtitle timing updated.");
-                changed();
-              });
-            }}
-          >
-            <label htmlFor="lyrics-offset">Timing offset (ms)</label>
-            <div className="row-tools">
-              <input
-                id="lyrics-offset"
-                className="text-input"
-                type="number"
-                min={-30000}
-                max={30000}
-                step={1}
-                value={offset}
-                required
-                onChange={(event) => setOffset(event.target.value)}
-              />
-              <button className="btn btn-secondary btn-sm" disabled={busy}>
-                Save timing
-              </button>
-            </div>
-            <small>Positive values show subtitles later.</small>
-          </form>
-        </section>
-      )}
-      <div className="tabs">
-        {(
-          [
-            ["import", "Import / edit"],
-            ["align", "Align lyrics"],
-            ["transcribe", "Transcribe"],
-          ] as const
-        ).map(([id, label]) => (
+        </div>
+        <div className="lyrics-song-info">
+          <h3>{recording.title}</h3>
+          {recording.artist && <p>{recording.artist}</p>}
+        </div>
+        {track && (
           <button
-            key={id}
-            aria-pressed={tab === id}
+            type="button"
+            className="btn btn-secondary btn-sm lyrics-timing-link"
             onClick={() => {
-              setError("");
-              setTab(id);
+              timingPanel.current?.scrollIntoView({ block: "start" });
+              timingPanel.current?.focus({ preventScroll: true });
             }}
           >
-            {label}
+            <Timer size={15} aria-hidden="true" /> Review timing
           </button>
-        ))}
+        )}
       </div>
 
-      {tab === "import" && (
-        <form
-          className="settings-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void run(() => save(draft));
-          }}
-        >
-          {recording.source_url && (
-            <div className="row-tools">
-              {youtubeTracks === null ? (
-                <button type="button" className="btn btn-secondary" disabled={busy}
-                  onClick={() => void run(loadYouTube)}>
-                  YouTube captions
-                </button>
-              ) : youtubeTracks.length === 0 ? (
-                <small>No caption tracks available on YouTube.</small>
-              ) : (
-                <>
-                  <label>
-                    Caption language
-                    <select value={youtubeChoice} onChange={(event) => setYouTubeChoice(event.target.value)}>
-                      {youtubeTracks.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name || item.language} ({item.language}){item.automatic ? " · Auto" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button type="button" className="btn btn-secondary" disabled={busy || !youtubeChoice}
-                    onClick={() => void run(importYouTube)}>
-                    {track ? "Replace saved subtitles" : "Import captions"}
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-          <label className="field-group">
-            Open LRC, SRT or WebVTT
-            <input
-              type="file"
-              accept=".lrc,.srt,.vtt,text/plain,text/vtt"
-              disabled={busy}
-              onChange={async (event) => {
-                const file = event.target.files?.[0];
-                if (!file) return;
-                if (file.size > 300_000) {
-                  setError("Choose a subtitle file smaller than 300 KB.");
-                  return;
-                }
-                try {
-                  setDraft(await file.text());
-                  setError("");
-                } catch {
-                  setError("Could not read the subtitle file.");
-                }
-              }}
-            />
-          </label>
-          <label className="field-group">
-            Timed lyrics
-            <textarea
-              className="text-input lyrics-text"
-              value={draft}
-              rows={7}
-              maxLength={300000}
-              placeholder="Paste LRC, SRT or WebVTT"
-              onChange={(event) => setDraft(event.target.value)}
-            />
-          </label>
-          <button className="btn btn-primary" disabled={busy || !draft.trim()}>
-            {track ? "Replace timed lyrics" : "Save timed lyrics"}
-          </button>
-        </form>
+      {status && (
+        <p className="lyrics-feedback" role="status">
+          {status}
+        </p>
       )}
-
-      {(tab === "align" || tab === "transcribe") && (
-        <form className="settings-form" onSubmit={(event) => {
-          event.preventDefault();
-          void run(queueLyrics);
-        }}>
-          <label className="field-group">
-            Engine
-            {tab === "align" ? (
-              <select className="text-input" value={aligner}
-                onChange={(event) => setAligner(event.target.value as LyricsEngine)}>
-                <option value="mfa">Local lyric alignment</option>
-                <option value="audioshake">AudioShake (cloud)</option>
-              </select>
-            ) : (
-              <select className="text-input" value={transcriber}
-                onChange={(event) => setTranscriber(event.target.value as LyricsEngine)}>
-                <option value="whisper">Faster-whisper Small (local)</option>
-                <option value="whisper-large">Faster-whisper Large v3 (local)</option>
-                <option value="qwen">Qwen3-ASR 1.7B (local singing draft)</option>
-                <option value="audioshake">AudioShake (cloud)</option>
-              </select>
-            )}
-          </label>
-          {tab === "align" && (
-            <>
-              <details>
-                <summary>Fetch lyrics</summary>
-                <div className="settings-form">
-                  {options?.musixmatch && (
-                    <label className="field-group">
-                      Lyrics source
-                      <select className="text-input" value={lyricSource}
-                        onChange={(event) => {
-                          setLyricSource(event.target.value as LyricSource);
-                          setMatches(null);
-                          setPreview(null);
-                        }} disabled={busy}>
-                        <option value="lrclib">LRCLIB</option>
-                        <option value="musixmatch">Musixmatch</option>
-                      </select>
-                    </label>
-                  )}
-                  <div className="row-tools" onKeyDown={(event) => {
-                    if (event.key === "Enter" && (event.target as HTMLElement).tagName === "INPUT") {
-                      event.preventDefault();
-                      if (canFetchLyrics) void run(fetchLyrics);
-                    }
-                  }}>
-                    <input className="text-input" aria-label="Song title" placeholder="Song title"
-                      value={lookupTitle} maxLength={250} disabled={busy}
-                      onChange={(event) => setLookupTitle(event.target.value)} />
-                    <input className="text-input" aria-label="Artist" placeholder="Artist"
-                      value={lookupArtist} maxLength={250} disabled={busy}
-                      onChange={(event) => setLookupArtist(event.target.value)} />
-                    <button type="button" className="btn btn-secondary"
-                      disabled={!canFetchLyrics}
-                      onClick={() => void run(fetchLyrics)}>Search lyrics</button>
-                  </div>
-                  {matches?.length === 0 && <p>No matching lyrics found. Try another title or artist.</p>}
-                  {!!matches?.length && (
-                    <div className="lyrics-matches" aria-label="Lyric matches">
-                      {matches.map((match) => (
-                        <button type="button" key={match.id ?? match.title}
-                          className="btn btn-secondary btn-sm" aria-pressed={preview === match}
-                          onClick={() => setPreview(match)}>
-                          {[match.title, match.artist, match.album,
-                            match.duration ? formatDuration(match.duration) : null].filter(Boolean).join(" · ")}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {preview && (
-                    <>
-                      <pre className="lyrics-preview">{preview.text}</pre>
-                      <button type="button" className="btn btn-secondary" disabled={busy}
-                        onClick={() => {
-                          setReference(preview.text);
-                          setAttribution(preview.attribution ?? (lyricSource === "lrclib" ? "LRCLIB" : "Musixmatch"));
-                          setStatus("Lyrics added to the alignment draft.");
-                        }}>
-                        {reference.trim() ? "Replace draft lyrics" : "Use these lyrics"}
-                      </button>
-                    </>
-                  )}
-                </div>
-              </details>
-              <label className="field-group">
-                Lyrics in singing order
-                <textarea className="text-input lyrics-text" rows={6} maxLength={20000}
-                  value={reference} onChange={(event) => setReference(event.target.value)}
-                  placeholder="Paste one line per cue. Include repeated choruses." />
-              </label>
-            </>
-          )}
-          {engine === "mfa" && (
-            <>
-              <label className="field-group">
-                Alignment model
-                <select className="text-input" value={selectedModel?.id ?? ""}
-                  onChange={(event) => setAlignmentModel(event.target.value)}>
-                  <option value="" disabled>Choose a language or accent</option>
-                  {models.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {model.label}{model.installed ? " · Downloaded" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {selectedModel && !selectedModel.installed && (
-                <small>This model will download on first use and stay on the server.</small>
-              )}
-            </>
-          )}
-          {engine !== "mfa" && (
-            <label className="field-group">
-              Language code (optional)
-              <input className="text-input" placeholder="Auto detect, or enter th, en, ja…"
-                value={language} maxLength={3} pattern="[A-Za-z]{2,3}"
-                onChange={(event) => setLanguage(event.target.value)} />
-            </label>
-          )}
-          {engine === "audioshake" && (
-            <small>Uploads the vocal stem and supplied lyrics to AudioShake. The request can use paid credits.</small>
-          )}
-          {engine === "qwen" && <small>Phrase timing is approximate. Review the draft before singing.</small>}
-          {options && !enabled && <small>{engine === "audioshake"
-            ? "Configure an AudioShake API key on the server."
-            : "Install this component under Settings → Components."}</small>}
-          {!recording.vocals_path && <small>Prepare the vocal stem first.</small>}
-          {track && (
-            <label className="lyrics-replace">
-              <input type="checkbox" checked={replace}
-                onChange={(event) => setReplace(event.target.checked)} />{" "}
-              Replace saved subtitles when the job succeeds
-            </label>
-          )}
-          <button className="btn btn-primary"
-            disabled={busy || !enabled || !recording.vocals_path || (!!track && !replace) ||
-              (tab === "align" && !reference.trim()) || (engine === "mfa" && !selectedModel)}>
-            {engine === "audioshake" ? "Send to AudioShake" : tab === "align" ? "Align lyrics" : "Queue transcription"}
-          </button>
-        </form>
-      )}
-      {status && <p role="status">{status}</p>}
       {error && (
-        <p role="alert" className="notice notice-error">
+        <p className="lyrics-feedback lyrics-error" role="alert">
           {error}
         </p>
       )}
+      <div className="lyrics-workspace">
+        <section className="lyrics-work-area" aria-label="Lyrics editor">
+          <div className="lyrics-modes" role="group" aria-label="Lyrics workflow">
+            {modes.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={tab === id}
+                onClick={() => {
+                  setTab(id);
+                  setError("");
+                  setStatus("");
+                  setReplace(false);
+                }}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {tab === "import" ? (
+            <div className="lyrics-work-body">
+              {recording.source_url && (
+                <section className="lyrics-source-card">
+                  <div>
+                    <h3>YouTube captions</h3>
+                    <p>Import a caption track from this recording.</p>
+                  </div>
+                  {youtubeTracks === null ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={busy}
+                      onClick={() => void run(loadYouTube)}
+                    >
+                      Check captions
+                    </button>
+                  ) : youtubeTracks.length ? (
+                    <div className="lyrics-inline-fields">
+                      <label className="field-group">
+                        Caption language
+                        <select
+                          className="text-input"
+                          value={youtubeChoice}
+                          disabled={busy}
+                          onChange={(event) => setYouTubeChoice(event.target.value)}
+                        >
+                          {youtubeTracks.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {captionLabel(item)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={busy || !youtubeChoice}
+                        onClick={() => void run(importYouTube)}
+                      >
+                        {track ? "Replace saved subtitles" : "Import captions"}
+                      </button>
+                    </div>
+                  ) : (
+                    <p role="status">No caption tracks are available for this recording.</p>
+                  )}
+                </section>
+              )}
+              <form
+                className="lyrics-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!busy && draft.trim()) void run(saveDraft);
+                }}
+              >
+                <div className="lyrics-section-heading">
+                  <h3>
+                    <label htmlFor="lyrics-timed-text">Timed lyrics</label>
+                  </h3>
+                  <label className="btn btn-secondary btn-sm lyrics-file">
+                    <FileUp size={15} aria-hidden="true" /> Choose file
+                    <input
+                      type="file"
+                      aria-label="Open LRC, SRT or WebVTT"
+                      accept=".lrc,.srt,.vtt,text/plain,text/vtt"
+                      disabled={busy}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (file) void run(() => openSubtitleFile(file));
+                      }}
+                    />
+                  </label>
+                </div>
+                {fileName && <small className="lyrics-file-name">{fileName}</small>}
+                <textarea
+                  id="lyrics-timed-text"
+                  className="text-input lyrics-text"
+                  ref={timedText}
+                  rows={8}
+                  value={draft}
+                  maxLength={300000}
+                  placeholder="Paste LRC, SRT or WebVTT"
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+                <div className="lyrics-form-actions">
+                  <button className="btn btn-primary" disabled={busy || !draft.trim()}>
+                    {track ? "Replace timed lyrics" : "Save timed lyrics"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          ) : (
+            <div className="lyrics-work-body">
+              {aligning && (
+                <LyricsLookup
+                  title={recording.title}
+                  artist={recording.artist}
+                  lyricsUrl={lyricsUrl}
+                  musixmatch={!!options?.musixmatch}
+                  hasDraft={!!reference.trim()}
+                  disabled={busy}
+                  onUse={(text, source) => {
+                    setReference(text);
+                    setAttribution(source);
+                    setError("");
+                    setStatus("Lyrics added to the alignment draft.");
+                    referenceText.current?.focus();
+                  }}
+                />
+              )}
+              <form
+                className="lyrics-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (canQueue) void run(queueLyrics);
+                }}
+              >
+                {aligning && (
+                  <label className="field-group">
+                    Lyrics in singing order
+                    <textarea
+                      className="text-input lyrics-text"
+                      ref={referenceText}
+                      rows={8}
+                      maxLength={20000}
+                      value={reference}
+                      placeholder="Paste one line per cue. Include repeated choruses."
+                      onChange={(event) => setReference(event.target.value)}
+                    />
+                    {attribution && <small>Source · {attribution}</small>}
+                  </label>
+                )}
+                <div className="lyrics-inline-fields">
+                  <label className="field-group">
+                    Engine
+                    {aligning ? (
+                      <select
+                        className="text-input"
+                        value={aligner}
+                        onChange={(event) => setAligner(event.target.value as LyricsEngine)}
+                      >
+                        <option value="mfa">Local lyric alignment</option>
+                        <option value="audioshake">AudioShake (cloud)</option>
+                      </select>
+                    ) : (
+                      <select
+                        className="text-input"
+                        value={transcriber}
+                        onChange={(event) => setTranscriber(event.target.value as LyricsEngine)}
+                      >
+                        <option value="whisper">Faster-whisper Small</option>
+                        <option value="whisper-large">Faster-whisper Large v3</option>
+                        <option value="qwen">Qwen3-ASR 1.7B</option>
+                        <option value="audioshake">AudioShake (cloud)</option>
+                      </select>
+                    )}
+                  </label>
+                  {engine === "mfa" ? (
+                    <label className="field-group">
+                      Alignment model
+                      <select
+                        className="text-input"
+                        value={selectedModel?.id ?? ""}
+                        onChange={(event) => setAlignmentModel(event.target.value)}
+                      >
+                        <option value="" disabled>
+                          Choose a language or accent
+                        </option>
+                        {models.map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.label}
+                            {model.installed ? " · Downloaded" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <label className="field-group">
+                      Language code
+                      <input
+                        className="text-input"
+                        placeholder="Auto detect"
+                        value={language}
+                        maxLength={3}
+                        pattern="[A-Za-z]{2,3}"
+                        onChange={(event) => setLanguage(event.target.value)}
+                      />
+                    </label>
+                  )}
+                </div>
+                {optionsError && (
+                  <div className="lyrics-form-message">
+                    <span>Could not check available engines.</span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          setOptions(await requestJson<LyricsOptions>(optionsUrl));
+                          setOptionsError(false);
+                        })
+                      }
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+                {options && !selectedEngineReady && (
+                  <p className="lyrics-form-message">
+                    {engine === "audioshake"
+                      ? "Configure an AudioShake API key on the server."
+                      : "Install this engine under Settings → Components."}
+                  </p>
+                )}
+                {!recording.vocals_path && (
+                  <p className="lyrics-form-message">Prepare the vocal stem first.</p>
+                )}
+                {engine === "mfa" && selectedModel && !selectedModel.installed && (
+                  <small>Karaoke downloads this model on first use.</small>
+                )}
+                {engine === "audioshake" && (
+                  <small>
+                    Sending this job uploads the vocal stem and supplied lyrics and can use paid
+                    credits.
+                  </small>
+                )}
+                {engine === "qwen" && (
+                  <small>Phrase timing is approximate. Review the draft before singing.</small>
+                )}
+                {track && (
+                  <label className="lyrics-replace">
+                    <input
+                      type="checkbox"
+                      checked={replace}
+                      onChange={(event) => setReplace(event.target.checked)}
+                    />
+                    Replace saved subtitles when the job succeeds
+                  </label>
+                )}
+                <div className="lyrics-form-actions">
+                  <button className="btn btn-primary" disabled={!canQueue}>
+                    {engine === "audioshake"
+                      ? "Send to AudioShake"
+                      : aligning
+                        ? "Align lyrics"
+                        : "Queue transcription"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </section>
+
+        <aside
+          className="lyrics-timing"
+          aria-label="Preview and timing"
+          ref={timingPanel}
+          tabIndex={-1}
+        >
+          {track ? (
+            <LyricsTiming
+              track={track}
+              recording={recording}
+              description={trackDescription}
+              exportUrl={API_URL + root + "/subtitles.vtt"}
+              busy={busy}
+              pauseStage={pauseStage}
+              edit={editCues}
+              save={(offset) => void run(() => saveTiming(offset))}
+            />
+          ) : (
+            <div className="lyrics-empty">
+              <Captions size={24} aria-hidden="true" />
+              <h3>Preview &amp; timing</h3>
+              <p>
+                {busy
+                  ? "Checking for saved subtitles…"
+                  : "Saved subtitles will appear here for playback and timing checks."}
+              </p>
+            </div>
+          )}
+        </aside>
+      </div>
     </Modal>
   );
 }

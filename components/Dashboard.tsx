@@ -687,6 +687,7 @@ export default function Dashboard() {
         <LyricsEditor
           key={lyricsRecording.id}
           recording={lyricsRecording}
+          pauseStage={player.pause}
           close={() => setLyricsRecording(null)}
           changed={lyricsChanged}
           jobQueued={(job) => {

@@ -20,7 +20,6 @@ import {
 } from "../lib/format";
 import type { AppView, Recording, ProcessingJob, LibraryFilter } from "../types";
 import ConfirmButton from "./ConfirmButton";
-import YouTubePreview from "./YouTubePreview";
 import Modal from "./Modal";
 
 export interface Collection {
@@ -193,7 +192,6 @@ export function SongRows({ songs, collection }: { songs: Recording[]; collection
             >
               Lyrics and subtitles
             </button>
-            <YouTubePreview url={selected.source_url} title={selected.title} pause={p.pause} />
             <ConfirmButton
               label="Delete recording"
               variant="danger"
