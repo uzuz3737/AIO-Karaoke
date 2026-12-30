@@ -49,8 +49,8 @@ def update_source() -> bool:
     return inspect("rev-parse", "HEAD").stdout.strip() != before
 
 
-def resume_setup():
-    print("Continuing setup with the updated launcher…", flush=True)
+def resume_install():
+    print("Continuing with the updated launcher…", flush=True)
     command = [sys.executable, str(ROOT / "karaoke.py"), *sys.argv[1:]]
     env = {**os.environ, UPDATE_DONE: "1"}
     if os.name != "nt":
@@ -100,13 +100,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("setup", "install", "launch", "start", "doctor"),
+        choices=("setup", "install", "update", "launch", "start", "doctor"),
         nargs="?",
         default="start",
-        help="setup pulls updates, rebuilds and starts the studio. launch runs setup if needed.",
+        help="setup updates and starts the studio. update rebuilds and exits. launch runs setup if needed.",
     )
     parser.add_argument(
-        "--ml", action="store_true", help="Install native MelBand with setup or install"
+        "--ml", action="store_true", help="Install native MelBand with setup, update or install"
     )
     parser.add_argument(
         "--asr", action="store_true", help="Install the local faster-whisper lyric transcription engine",
@@ -126,8 +126,8 @@ def main():
         help="Install the project-local UVR NVIDIA CUDA runtime on x64 Linux or Windows",
     )
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--open", action="store_true", help="Open the studio in the local browser")
-    parser.add_argument("--update", action="store_true", help="Run setup when using the launch command")
+    parser.add_argument("--open", action="store_true", help="Open the browser when starting the studio")
+    parser.add_argument("--update", action="store_true", help="Update and exit when using the launch command")
     parser.add_argument("--fix", action="store_true", help="Install missing tools with doctor")
     parser.add_argument(
         "--local-tools",
@@ -136,37 +136,41 @@ def main():
     )
     args = parser.parse_args()
     if args.update and args.command != "launch":
-        parser.error("Use --update with launch, or run setup to update.")
+        parser.error("Use --update with launch, or run the update command.")
     if args.command == "launch":
-        args.command = "setup" if args.update or not (PYTHON.is_file() and UI.is_file()) else "start"
+        if args.update:
+            args.command = "update"
+        else:
+            args.command = "start" if PYTHON.is_file() and UI.is_file() else "setup"
     if args.host is not None and args.command not in ("start", "setup"):
         parser.error("Use --host with start or setup.")
     args.host = args.host or "127.0.0.1"
     if not 1 <= args.port <= 65535:
         parser.error("Choose a port from 1 to 65535")
     if args.fix and args.command != "doctor":
-        parser.error("--fix is for doctor. Setup and install already repair missing tools.")
-    installing = args.command in ("setup", "install")
+        parser.error("--fix is for doctor. Setup, update and install already repair missing tools.")
+    updating = args.command in ("setup", "update")
+    installing = updating or args.command == "install"
     if args.asr and not installing:
-        parser.error("Use --asr with setup or install.")
+        parser.error("Use --asr with setup, update or install.")
     if args.no_uvr and not installing:
-        parser.error("Use --no-uvr with setup or install.")
+        parser.error("Use --no-uvr with setup, update or install.")
     if (args.uvr or args.uvr_gpu or args.media) and not installing:
-        parser.error("Use --uvr, --uvr-gpu or --media with setup or install.")
+        parser.error("Use --uvr, --uvr-gpu or --media with setup, update or install.")
     if args.no_uvr and (args.uvr or args.uvr_gpu):
         parser.error("--no-uvr cannot be used with --uvr or --uvr-gpu.")
     if args.uvr_gpu and not uvr_install.gpu_target_supported():
         parser.error("--uvr-gpu is for NVIDIA CUDA on x64 Linux and Windows.")
     if args.local_tools and not (installing or args.fix):
-        parser.error("Use --local-tools with setup, install or doctor --fix.")
+        parser.error("Use --local-tools with setup, update, install or doctor --fix.")
     os.chdir(ROOT)
-    if args.command == "setup" and not os.environ.pop(UPDATE_DONE, None):
+    if updating and not os.environ.pop(UPDATE_DONE, None):
         try:
             changed = update_source()
         except (OSError, subprocess.CalledProcessError):
             parser.error("Git update failed. Check the Git output above, or run install to build this checkout.")
         if changed:
-            return resume_setup()
+            return resume_install()
     local_tools.configure(ROOT)
     if installing and args.ml and not shutil.which("git"):
         parser.error("Native MelBand needs Git on PATH. Install Git or omit --ml.")
@@ -205,7 +209,7 @@ def main():
             except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                 parser.error(f"Could not install pip into .venv: {exc}")
         requirements = "requirements-ml.txt" if args.ml else "requirements.txt"
-        upgrade = ("--upgrade",) if args.command == "setup" else ()
+        upgrade = ("--upgrade",) if updating else ()
         python_packages.install(ROOT, PYTHON, *upgrade, "-r", ROOT / "backend" / requirements)
         if args.asr:
             try:
@@ -214,7 +218,7 @@ def main():
                 parser.error(f"ASR setup failed: {exc}. Retry from Settings → Components.")
         run(npm, "ci", "--no-fund", "--no-audit")
         run(npm, "run", "build", env={**os.environ, "NEXT_PUBLIC_API_URL": ""})
-        if args.command == "install":
+        if args.command in ("install", "update"):
             print("Ready. Start with", sys.executable, "karaoke.py start")
             return
         doctor()

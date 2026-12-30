@@ -24,7 +24,8 @@ Brackets mark optional arguments. Choose one command. Omitting the command runs 
 | --- | --- | --- |
 | `setup` | Fast-forwards from the configured Git upstream, refreshes the core service and frontend, and starts the studio. | `--local-tools`, `--media`, `--uvr`, `--uvr-gpu`, `--ml`, `--asr`, `--host HOST`, `--port PORT`, `--open` |
 | `install` | Installs the core service and frontend. Exits after the build. | `--local-tools`, `--media`, `--uvr`, `--uvr-gpu`, `--ml`, `--asr` |
-| `launch` | Starts the studio if installed. Otherwise it runs `setup`. The `run-webui` scripts use this command. | `--update`, `--host HOST`, `--port PORT`, `--open`, plus setup flags when setup runs |
+| `update` | Pulls source updates, refreshes dependencies, rebuilds the frontend, and exits. | `--local-tools`, `--media`, `--uvr`, `--uvr-gpu`, `--ml`, `--asr` |
+| `launch` | Starts the studio if installed. Otherwise it runs `setup`. With `--update`, it runs `update` and exits. | `--update`, `--host HOST`, `--port PORT`, `--open`, plus installation flags when setup or update runs |
 | `doctor` | Reports tool locations, Python environment and interface availability, and free disk space. | `--fix`, optionally with `--local-tools` |
 | `start` | Starts the installed studio using the existing environment and interface. | `--host HOST`, `--port PORT`, `--open` |
 
@@ -35,12 +36,12 @@ Brackets mark optional arguments. Choose one command. Omitting the command runs 
 | `-h`, `--help` | Off | Prints launcher help and exits. |
 | `--local-tools` | Off | Use project copies for the tools this command installs, even if system copies exist. |
 | `--fix` | Off | With `doctor`, install missing or broken tool pairs in `runtime/`. Skips the UI build and Python dependency installation. |
-| `--update` | Off | With `launch` or either `run-webui` script, run `setup` before opening the installed studio. |
-| `--media` | Off | Install FFmpeg and FFprobe during setup or install. |
-| `--uvr` | Off | Install FFmpeg, standard UVR 6 and Inst HQ 5 during setup or install. |
+| `--update` | Off | With `launch` or either `run-webui` script, update and exit. |
+| `--media` | Off | Install FFmpeg and FFprobe during setup, update, or install. |
+| `--uvr` | Off | Install FFmpeg, standard UVR 6 and Inst HQ 5 during setup, update, or install. |
 | `--no-uvr` | Off | Legacy compatibility flag. Setup skips UVR by default. |
-| `--uvr-gpu` | Off | Install the project-local NVIDIA CUDA 12.8 UVR runtime on x64 Linux or Windows with `setup` or `install`. Uses the host NVIDIA driver. |
-| `--asr` | Off | Install faster-whisper for local lyric transcription with `setup` or `install`. The first transcription job downloads the Small model. |
+| `--uvr-gpu` | Off | Install the project-local NVIDIA CUDA 12.8 UVR runtime on x64 Linux or Windows during setup, update, or install. Uses the host NVIDIA driver. |
+| `--asr` | Off | Install faster-whisper for local lyric transcription during setup, update, or install. The first transcription job downloads the Small model. |
 | `--ml` | Off | Also install native MelBand dependencies. Choose MelBand in Settings to use it. |
 | `--host HOST` | `127.0.0.1` | Bind to a local IP or hostname. Use `0.0.0.0` for all IPv4 interfaces or `::` for IPv6. Supply the port separately. |
 | `--port PORT` | `8000` | Selects a local port. Use an available integer from 1 through 65535. |
@@ -55,7 +56,7 @@ Each row is a separate task. Use the column for your system.
 | Task | Linux and macOS | Windows PowerShell |
 | --- | --- | --- |
 | Open the studio with automatic first-time setup | `./run-webui.sh` | `.\run-webui.bat` |
-| Pull updates, rebuild and open the studio | `./update.sh` | `.\update.bat` |
+| Pull updates, rebuild and exit | `./update.sh` | `.\update.bat` |
 | Repair missing tools | `python3 karaoke.py doctor --fix` | `py -3.12 karaoke.py doctor --fix` |
 | Install all four tools locally | `python3 karaoke.py doctor --fix --local-tools` | `py -3.12 karaoke.py doctor --fix --local-tools` |
 | Install and launch with local tools | `python3 karaoke.py setup --local-tools --open` | `py -3.12 karaoke.py setup --local-tools --open` |

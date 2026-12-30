@@ -72,27 +72,38 @@ def test_failed_build_never_starts_old_ui(launcher, monkeypatch):
     launcher.start.assert_not_called()
 
 
-@pytest.mark.parametrize("has_ui, update", [(False, False), (True, False), (True, True)])
-def test_launch_installs_only_when_needed_or_requested(launcher, monkeypatch, has_ui, update):
+@pytest.mark.parametrize("has_ui", [False, True])
+def test_launch_installs_only_when_needed(launcher, monkeypatch, has_ui):
     if not has_ui:
         launcher.UI.unlink()
         launcher.run.side_effect = lambda *args, **kwargs: launcher.UI.touch()
-    argv = ["karaoke.py", "launch", "--open", "--port", "8102"]
-    if update:
-        argv.append("--update")
-    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(sys, "argv", ["karaoke.py", "launch", "--open", "--port", "8102"])
 
     assert launcher.main() == 0
-    assert launcher.update_source.call_count == int(update or not has_ui)
+    assert launcher.update_source.call_count == int(not has_ui)
     assert launcher.start.call_args.args[0].port == 8102
     assert launcher.start.call_args.args[0].open
+
+
+@pytest.mark.parametrize("command", [("update",), ("launch", "--open", "--update")])
+def test_update_rebuilds_and_exits_without_opening_studio(launcher, monkeypatch, command):
+    monkeypatch.setattr(sys, "argv", ["karaoke.py", *command, "--asr"])
+    install_asr = Mock()
+    monkeypatch.setattr(launcher.component_setup, "install_asr", install_asr)
+
+    assert launcher.main() is None
+    launcher.update_source.assert_called_once()
+    assert "--upgrade" in launcher.python_packages.install.call_args.args
+    assert launcher.run.call_args.args == ("npm", "run", "build")
+    install_asr.assert_called_once_with(launcher.ROOT)
+    launcher.start.assert_not_called()
 
 
 def test_setup_restarts_with_updated_source_before_building(launcher, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["karaoke.py", "setup", "--open"])
     launcher.update_source.return_value = True
     resume = Mock(return_value=7)
-    monkeypatch.setattr(launcher, "resume_setup", resume)
+    monkeypatch.setattr(launcher, "resume_install", resume)
 
     assert launcher.main() == 7
     resume.assert_called_once()
