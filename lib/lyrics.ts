@@ -1,7 +1,7 @@
 export type Cue = { start_ms: number; end_ms: number; text: string };
 
 export type LyricsTrack = {
-  provider: "import" | "lrclib" | "faster-whisper";
+  provider: "import" | "lrclib" | "faster-whisper" | "youtube" | "youtube-auto";
   language: string | null;
   source_id: number | null;
   offset_ms: number;

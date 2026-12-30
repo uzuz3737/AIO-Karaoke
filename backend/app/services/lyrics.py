@@ -3,7 +3,7 @@
 import html
 import json
 import re
-from typing import Literal
+from typing import Literal, get_args
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -18,7 +18,8 @@ MAX_TIME = 86_400_000
 MAX_OFFSET = 30_000
 LRC_TIMESTAMP = re.compile(r"\[(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?\]")
 CUE_TIMESTAMP = re.compile(r"(?:(\d{1,3}):)?([0-5]\d):([0-5]\d)[.,](\d{3})")
-PROVIDERS = ("import", "lrclib", "faster-whisper")
+Provider = Literal["import", "lrclib", "faster-whisper", "youtube", "youtube-auto"]
+PROVIDERS = get_args(Provider)
 
 
 class Cue(BaseModel):
@@ -34,7 +35,7 @@ class Cue(BaseModel):
 
 
 class LyricsTrack(BaseModel):
-    provider: Literal["import", "lrclib", "faster-whisper"]
+    provider: Provider
     language: str | None = None
     source_id: int | None = None
     offset_ms: int = Field(default=0, ge=-MAX_OFFSET, le=MAX_OFFSET)

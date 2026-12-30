@@ -1,15 +1,20 @@
+from io import BytesIO
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api import lyrics as lyrics_api
 from app.database import SessionLocal
 from app.main import app
 from app.models import Recording
+from app.services import youtube_captions
+from app.services.errors import YouTubeError
 from app.services.lyrics import Cue, LyricsMatch, LyricsTrack, parse_timed_text
 from app.services.storage import ensure_recording_dirs
-from test_pipeline import make_wav, wait_for_job
+from app.workers import pipeline as pipeline_module
+from test_pipeline import FakeSeparation, make_wav, wait_for_job
 
 
 def test_lrc_multiple_timestamps_offset_and_clear():
@@ -51,6 +56,88 @@ def test_save_search_adjust_and_export_lyrics(monkeypatch):
         assert response.headers["content-type"].startswith("text/vtt")
         assert client.delete(route, params={"confirm": True}).status_code == 200
         assert client.get(route + "/lyrics").status_code == 404
+
+
+@pytest.mark.parametrize("creator_available", [True, False])
+def test_youtube_captions_choose_creator_or_original_auto_track(monkeypatch, creator_available):
+    def entry(query):
+        return {"ext": "vtt", "url": f"https://www.youtube.com/api/timedtext?{query}"}
+
+    downloader = MagicMock()
+    monkeypatch.setattr(youtube_captions, "YoutubeDL", downloader)
+    session = downloader.return_value.__enter__.return_value
+    session.extract_info.return_value = {
+        "subtitles": {"th": [entry("lang=th")]} if creator_available else {},
+        "automatic_captions": {
+            "en": [entry("lang=th&tlang=en")],
+            "th-orig": [entry("lang=th&kind=asr")],
+        },
+    }
+    session.urlopen.return_value = BytesIO(
+        "WEBVTT\nKind: captions\nLanguage: th\n\n"
+        "00:01.200 --> 00:02.500 align:start position:0%\n<c>ทดสอบ</c> &amp; fixture\n".encode()
+    )
+    track = youtube_captions._fetch("https://youtu.be/testcaption")
+    assert track.language == "th"
+    assert track.provider == ("youtube" if creator_available else "youtube-auto")
+    assert track.cues[0] == Cue(start_ms=1200, end_ms=2500, text="ทดสอบ & fixture")
+    session.extract_info.assert_called_once_with(
+        "https://www.youtube.com/watch?v=testcaption", download=False, ie_key="Youtube", process=False,
+    )
+    session.urlopen.assert_called_once()
+    request = session.urlopen.call_args.args[0]
+    assert request.url.endswith("lang=th" if creator_available else "lang=th&kind=asr")
+    session.download.assert_not_called()
+
+
+def test_youtube_caption_import_route_preserves_saved_lyrics(monkeypatch):
+    fetch = AsyncMock(return_value=None)
+    monkeypatch.setattr(lyrics_api, "fetch_youtube_captions", fetch)
+    with TestClient(app) as client:
+        recording = client.post("/api/recordings", json={
+            "title": "Older caption fixture", "source_url": "https://youtu.be/oldcaptions",
+        }).json()
+        route = f"/api/recordings/{recording['id']}/lyrics"
+        assert client.post(route + "/youtube").status_code == 404
+
+        fetch.return_value = LyricsTrack(
+            provider="youtube-auto", language="th", cues=[Cue(start_ms=1000, end_ms=2000, text="Fixture")],
+        )
+        response = client.post(route + "/youtube")
+        assert response.status_code == 200, response.text
+        assert client.get(route).json() == response.json()
+        assert client.post(route + "/youtube").status_code == 409
+        assert fetch.await_count == 2
+
+
+@pytest.mark.parametrize("youtube_available", [True, False])
+def test_preparing_youtube_recording_imports_captions_without_overwriting(tmp_path, monkeypatch, youtube_available):
+    fetch = AsyncMock(return_value=LyricsTrack(
+        provider="youtube", language="en", cues=[Cue(start_ms=100, end_ms=350, text="Caption fixture")],
+    ))
+    if not youtube_available:
+        fetch.side_effect = YouTubeError("Fixture network failure")
+    monkeypatch.setattr(pipeline_module, "fetch_youtube_captions", fetch)
+    source = tmp_path / "source.wav"
+    make_wav(source)
+    video_id = "captionsYES" if youtube_available else "captionsERR"
+    with TestClient(app) as client:
+        monkeypatch.setattr(app.state.job_manager.pipeline, "separation", FakeSeparation())
+        recording = client.post("/api/recordings", json={
+            "title": "Prepare caption fixture", "source_url": f"https://youtu.be/{video_id}",
+            "local_audio_path": str(source),
+        }).json()
+        route = f"/api/recordings/{recording['id']}"
+        job = client.post(route + "/process", json={}).json()
+        assert wait_for_job(client, job["id"])["status"] == "completed"
+        saved = client.get(route + "/lyrics").json()
+        assert saved == (fetch.return_value.model_dump() if youtube_available else None)
+
+        manual = client.put(route + "/lyrics", json={"text": "[00:00.0]Keep my edits"}).json()
+        job = client.post(route + "/process", json={}).json()
+        assert wait_for_job(client, job["id"])["status"] == "completed"
+        assert client.get(route + "/lyrics").json() == manual
+        fetch.assert_awaited_once_with(recording["source_url"])
 
 
 def test_transcription_jobs_publish_only_on_success(monkeypatch):

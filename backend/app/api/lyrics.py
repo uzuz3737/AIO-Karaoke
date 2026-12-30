@@ -10,10 +10,12 @@ from ..database import get_db
 from ..models import ProcessingJob, Recording
 from ..schemas import JobRead
 from ..services.asr import asr_interpreter
+from ..services.errors import YouTubeError
 from ..services.lyrics import (
     MAX_OFFSET, MAX_TEXT, LyricsMatch, LyricsTrack, parse_timed_text,
     read_track, save_track, search_lyrics, to_webvtt, track_rows,
 )
+from ..services.youtube_captions import fetch_youtube_captions
 
 router = APIRouter(prefix="/api/recordings", tags=["lyrics"])
 
@@ -89,6 +91,28 @@ async def adjust_timing(recording_id: int, payload: Offset, db: Session = Depend
     alignment.alignment_data = {**alignment.alignment_data, "offset_ms": payload.offset_ms}
     db.commit()
     return LyricsTrack(provider=lyrics.provider, **alignment.alignment_data)
+
+
+@router.post("/{recording_id}/lyrics/youtube", response_model=LyricsTrack)
+async def import_youtube_captions(recording_id: int, db: Session = Depends(get_db)):
+    recording = recording_or_404(recording_id, db)
+    source_url = recording.source_url
+    if not source_url:
+        raise HTTPException(409, "This recording has no YouTube source.")
+    if active_job(db, recording_id) or track_rows(db, recording_id):
+        raise HTTPException(409, "Import is available for recordings without saved subtitles or active processing.")
+    db.close()
+    try:
+        track = await fetch_youtube_captions(source_url)
+    except YouTubeError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    if track is None:
+        raise HTTPException(404, "YouTube has no available captions for this recording.")
+    recording = recording_or_404(recording_id, db)
+    if recording.source_url != source_url or active_job(db, recording_id) or track_rows(db, recording_id):
+        raise HTTPException(409, "This recording changed during import. Reopen Lyrics and subtitles.")
+    save_track(db, recording, track)
+    return track
 
 
 @router.get("/{recording_id}/lyrics/search", response_model=list[LyricsMatch])

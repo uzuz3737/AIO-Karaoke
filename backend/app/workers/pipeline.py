@@ -1,10 +1,13 @@
 import asyncio
+import logging
 import os
 import shutil
 import tempfile
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from ..database import SessionLocal
 from ..database.portable import portable
@@ -13,12 +16,14 @@ from ..services.acquisition import AcquisitionService
 from ..services.asr import ASR_NAME, Transcriber
 from ..services.lyrics import save_track, track_rows
 from ..services.audio import CHANNELS, SAMPLE_RATE, AudioInfo, AudioService
-from ..services.errors import AudioError, CancellationRequested, PipelineError, SeparationError
+from ..services.errors import AudioError, CancellationRequested, PipelineError, SeparationError, YouTubeError
 from ..services.separation import SeparationService
 from ..services.storage import atomic_write_json, ensure_recording_dirs, recording_dir
+from ..services.youtube_captions import fetch_youtube_captions
 
 UpdateCallback = Callable[..., None]
 CancelCallback = Callable[[], bool]
+log = logging.getLogger(__name__)
 
 
 class RecordingPipeline:
@@ -98,16 +103,14 @@ class RecordingPipeline:
                 instrumental_path=str(final_instrumental),
             )
             recording, song = self._recording(recording_id)
-            await self._save_metadata(recording, song, root)
-            update(job_id, status="completed", current_stage="completed", progress=100)
+            await self._finish(job_id, recording, song, root, update, should_cancel)
             return
         if recording.vocals_path and recording.instrumental_path:
             if await self._valid_stems(
                 Path(recording.vocals_path), Path(recording.instrumental_path)
             ):
                 recording, song = self._recording(recording_id)
-                await self._save_metadata(recording, song, root)
-                update(job_id, status="completed", current_stage="completed", progress=100)
+                await self._finish(job_id, recording, song, root, update, should_cancel)
                 return
 
         # Never write to an arbitrary legacy path after moving a library.
@@ -201,10 +204,35 @@ class RecordingPipeline:
             duration=normalized_info.duration,
         )
         recording, song = self._recording(recording_id)
-        await self._save_metadata(recording, song, root)
         if not await self._valid_stems(final_vocals, final_instrumental):
             raise SeparationError("Separated output verification failed")
+        await self._finish(job_id, recording, song, root, update, should_cancel)
+
+    async def _finish(self, job_id, recording, song, root, update, should_cancel):
+        await self._save_metadata(recording, song, root)
+        self._check_cancel(should_cancel)
+        if recording.source_url:
+            try:
+                await self._import_captions(job_id, recording, update, should_cancel)
+            except (YouTubeError, SQLAlchemyError):
+                log.warning("Could not import YouTube captions for recording %s", recording.id)
+        self._check_cancel(should_cancel)
         update(job_id, status="completed", current_stage="completed", progress=100)
+
+    async def _import_captions(self, job_id, recording, update, should_cancel):
+        with SessionLocal() as db:
+            if track_rows(db, recording.id):
+                return
+        update(job_id, current_stage="saving_results (checking YouTube captions)", progress=96)
+        track = await fetch_youtube_captions(recording.source_url)
+        self._check_cancel(should_cancel)
+        if track is None:
+            return
+        # A manual import or edit may have finished while YouTube was loading.
+        with SessionLocal() as db:
+            current = db.get(Recording, recording.id)
+            if current and current.source_url == recording.source_url and not track_rows(db, current.id):
+                save_track(db, current, track)
 
     async def _transcribe(self, job, recording, update, should_cancel):
         if not recording.vocals_path:

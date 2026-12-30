@@ -315,8 +315,8 @@ export default function Dashboard() {
       if (completedNotified.current.has(completedJob.id)) return;
       completedNotified.current.add(completedJob.id);
       void load({ silent: true });
+      setLyricsRevision((revision) => revision + 1);
       if (completedJob.kind === "transcription") {
-        setLyricsRevision((revision) => revision + 1);
         showNotice("success", "Transcription ready. Review it under Lyrics and subtitles.");
         return;
       }

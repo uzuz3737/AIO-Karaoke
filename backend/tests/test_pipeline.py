@@ -328,7 +328,7 @@ def test_delete_single_and_all_recordings(tmp_path: Path) -> None:
 
 def test_download_stage_video_for_ready_recording_reuses_stems(tmp_path, monkeypatch):
     import shutil
-    from unittest.mock import MagicMock
+    from unittest.mock import AsyncMock, MagicMock
 
     import yt_dlp
 
@@ -346,6 +346,7 @@ def test_download_stage_video_for_ready_recording_reuses_stems(tmp_path, monkeyp
     )
     downloader = MagicMock()
     monkeypatch.setattr(yt_dlp, "YoutubeDL", downloader)
+    monkeypatch.setattr("app.workers.pipeline.fetch_youtube_captions", AsyncMock(return_value=None))
 
     def download(urls):
         assert urls == ["https://www.youtube.com/watch?v=testvideo01"]

@@ -103,6 +103,8 @@ Open **Settings → Models** to browse the catalog bundled with the project-mana
 
 Open **Lyrics** on Stage or **More actions → Lyrics and subtitles** in the Library.
 
+Preparing a YouTube recording automatically checks for timed captions. Karaoke prefers creator captions and uses YouTube auto-captions when needed. It keeps any subtitles you already saved. For an existing recording without subtitles, use **Import YouTube captions** under **Import / edit**.
+
 1. **Import / edit** accepts timed LRC, SRT and WebVTT. Paste text or open a subtitle file. Use **Edit cues** to correct individual timestamps or lines.
 2. **Find lyrics** searches [LRCLIB](https://lrclib.net/docs) by title and artist and sorts timed results by closeness to the recording length. Preview and save the matching version. Search sends song metadata to LRCLIB. Some recordings may have no timed match or may use a different edit of the song.
 3. **Transcribe** uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on the prepared vocal stem. Install **Lyric transcription** in **Settings → Components**. For headless installs, use `python3 karaoke.py install --asr`. The first job downloads the multilingual Small model into `models/asr/`. Audio is processed locally. The job runs on CPU and appears in Processing. Leave language blank to detect it, or enter a code such as `th` or `en`. Review the generated words and timing before singing.

@@ -13,6 +13,13 @@ type Match = {
   syncedLyrics: string;
 };
 type Tab = "import" | "search" | "transcribe";
+const sourceLabels: Record<LyricsTrack["provider"], string> = {
+  import: "Local timed text",
+  lrclib: "LRCLIB",
+  "faster-whisper": "ASR draft",
+  youtube: "YouTube captions",
+  "youtube-auto": "YouTube auto-captions",
+};
 
 export default function LyricsEditor({
   recording,
@@ -68,6 +75,7 @@ export default function LyricsEditor({
     try {
       await action();
     } catch (err) {
+      setStatus("");
       setError(err instanceof Error ? err.message : "Could not update lyrics.");
     } finally {
       setBusy(false);
@@ -90,18 +98,27 @@ export default function LyricsEditor({
     changed();
   }
 
+  async function importYouTube() {
+    setStatus("Checking YouTube captions…");
+    const saved = await requestJson<LyricsTrack>(
+      lyricsUrl + "/youtube",
+      { method: "POST" },
+      "Could not import YouTube captions.",
+    );
+    setTrack(saved);
+    setOffset(String(saved.offset_ms));
+    setStatus("YouTube captions imported.");
+    changed();
+  }
+
   return (
     <Modal title="Lyrics and subtitles" close={close}>
       <h3>{recording.title}</h3>
       {track && (
         <section className="lyrics-saved">
           <p>
-            {track.cues.length} cues ·{" "}
-            {track.provider === "lrclib"
-              ? "LRCLIB"
-              : track.provider === "faster-whisper"
-                ? "ASR draft"
-                : "Local timed text"}
+            {track.cues.length} cues · {sourceLabels[track.provider]}
+            {track.language && ` (${track.language})`}
           </p>
           <div className="row-tools">
             <a
@@ -192,6 +209,16 @@ export default function LyricsEditor({
             void run(() => save(draft));
           }}
         >
+          {recording.source_url && !track && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => void run(importYouTube)}
+            >
+              Import YouTube captions
+            </button>
+          )}
           <label className="field-group">
             Open LRC, SRT or WebVTT
             <input
