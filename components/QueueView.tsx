@@ -174,7 +174,9 @@ function JobCard({
   const m = current.metrics;
   const separating =
     current.status === "running" && current.current_stage.startsWith("separating_vocals");
-  const unknown = separating && m?.percent == null;
+  const transcription = current.kind === "transcription";
+  const loadingAsr = current.status === "running" && current.current_stage === "loading_asr";
+  const unknown = (separating && m?.percent == null) || loadingAsr;
   const readyRecording =
     current.status === "completed" && recording && isRecordingReady(recording) ? recording : null;
 
@@ -183,7 +185,10 @@ function JobCard({
       <div className="job-card-top">
         <div className="job-card-heading">
           <div className="job-title-row">
-            <strong>{recording?.title ?? `Local job #${current.id}`}</strong>
+            <strong>
+              {recording?.title ?? `Local job #${current.id}`}
+              {transcription ? " · Lyrics" : ""}
+            </strong>
             <span className={`pill pill-status-${current.status}`}>
               {JOB_STATUS_LABELS[current.status] ?? formatStageLabel(current.status)}
             </span>
@@ -207,7 +212,7 @@ function JobCard({
       <div
         className="progress-track"
         role="progressbar"
-        aria-label={unknown ? "Separation in progress" : `Job progress: ${current.progress}%`}
+        aria-label={unknown ? "Working" : `Job progress: ${current.progress}%`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={unknown ? undefined : current.progress}
@@ -270,7 +275,7 @@ function JobCard({
           )}
         </div>
       )}
-      {current.recording_id !== null && (
+      {current.recording_id !== null && !transcription && (
         <details>
           <summary>Processing stages</summary>
           <ol className="pipeline-stepper" aria-label="Pipeline stages">

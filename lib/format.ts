@@ -49,6 +49,9 @@ export function getPipelineStepIndex(stage: string, status: JobStatus): number {
 
 export function formatStageLabel(value: string): string {
   if (!value) return "Queued";
+  if (value === "waiting_for_asr") return "Waiting for transcription";
+  if (value === "loading_asr") return "Loading speech model";
+  if (value === "transcribing_lyrics") return "Transcribing vocal stem";
   if (value === "acquiring_video") return "Downloading stage video";
   if (value === "loading_model") {
     return "Loading separation model (first run may download ~913 MB)…";

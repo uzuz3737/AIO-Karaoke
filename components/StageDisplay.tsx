@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Expand, Minimize, SkipBack, SkipForward } from "lucide-react";
+import { Captions, Expand, Minimize, SkipBack, SkipForward } from "lucide-react";
 import type { Recording } from "../types";
 import { MicIcon, PauseIcon, PlayIcon } from "./Icons";
+
+export function StageCaption({ text }: { text: string }) {
+  return text ? (
+    <div className="stage-caption">
+      <span>{text}</span>
+    </div>
+  ) : null;
+}
 
 export function StageArtwork({ recording }: { recording: Recording }) {
   return (
@@ -87,6 +95,7 @@ export type StageShortcuts = {
   toggle: () => void;
   fullscreen: () => void;
   switchMix: () => void;
+  toggleCaptions?: () => void;
 };
 
 export function handleStageKey(event: KeyboardEvent, actions: StageShortcuts) {
@@ -109,6 +118,9 @@ export function handleStageKey(event: KeyboardEvent, actions: StageShortcuts) {
   } else if (event.key.toLowerCase() === "m") {
     event.preventDefault();
     actions.switchMix();
+  } else if (event.key.toLowerCase() === "c" && actions.toggleCaptions) {
+    event.preventDefault();
+    actions.toggleCaptions();
   }
 }
 
@@ -121,6 +133,9 @@ type TvProps = {
   currentTitle: string;
   nextTitle: string;
   mixLabel: string;
+  caption: string;
+  captionsEnabled: boolean;
+  hasLyrics: boolean;
   previous?: () => void;
   next?: () => void;
   report: (message: string) => void;
@@ -135,6 +150,9 @@ export function TvStage({
   currentTitle,
   nextTitle,
   mixLabel,
+  caption,
+  captionsEnabled,
+  hasLyrics,
   previous,
   next,
   report,
@@ -214,6 +232,7 @@ export function TvStage({
         onError={() => setShowVideo(false)}
       />
       {!showVideo && <StageArtwork recording={recording} />}
+      <StageCaption text={caption} />
       <div className="tv-overlay">
         <div className="song-copy">
           <strong>{currentTitle}</strong>
@@ -245,6 +264,17 @@ export function TvStage({
           >
             {mixLabel}
           </button>
+          {hasLyrics && (
+            <button
+              className="icon-btn"
+              aria-label="Subtitles"
+              aria-pressed={captionsEnabled}
+              title="Subtitles (C)"
+              onClick={shortcuts.toggleCaptions}
+            >
+              <Captions size={18} />
+            </button>
+          )}
           <button
             className="icon-btn"
             aria-label={full ? "Exit fullscreen" : "Fullscreen"}

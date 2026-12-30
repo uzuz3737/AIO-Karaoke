@@ -2703,3 +2703,83 @@ details {
     font-size: 12px;
   }
 }
+
+.stage-caption {
+  position: absolute;
+  inset: auto 5% 6%;
+  z-index: 6;
+  text-align: center;
+  pointer-events: none;
+  color: #fff;
+  font-size: clamp(15px, 3.3vw, 30px);
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.stage-caption span {
+  background: #090a0bd9;
+  border-radius: 0.25em;
+  padding: 0.16em 0.45em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  text-shadow: 0 1px 2px #000;
+}
+
+.studio-player:fullscreen .stage-caption,
+.tv-stage .stage-caption {
+  font-size: clamp(18px, 4.3vw, 64px);
+  transition: bottom 160ms ease;
+}
+
+.studio-player:fullscreen[data-controls-hidden="false"] .stage-caption,
+.studio-player:fullscreen:has(.stage-actions :focus-visible, .bar :focus-visible) .stage-caption {
+  bottom: min(38%, calc(var(--bar) + 92px));
+}
+
+.tv-stage[data-controls-hidden="false"] .stage-caption,
+.tv-stage:has(.tv-overlay :focus-visible) .stage-caption {
+  bottom: min(32%, 112px);
+}
+
+.lyrics-saved {
+  margin: 12px 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.lyrics-offset {
+  margin-top: 12px;
+}
+.lyrics-offset input {
+  width: 115px;
+}
+.lyrics-text {
+  height: auto;
+  min-height: 10em;
+  padding-block: 8px;
+  resize: vertical;
+}
+.lyrics-matches {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+}
+.lyrics-matches button {
+  height: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+.lyrics-preview {
+  margin: 12px 0;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--text-secondary);
+}
+.lyrics-replace {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+}

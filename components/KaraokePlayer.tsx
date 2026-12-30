@@ -8,6 +8,7 @@ import {
   Tv,
   Expand,
   ChevronDown,
+  Captions,
 } from "lucide-react";
 import Modal from "./Modal";
 import YouTubePreview from "./YouTubePreview";
@@ -15,7 +16,8 @@ import YouTubePreview from "./YouTubePreview";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Playback } from "../hooks/usePlayback";
-import { api } from "../lib/api";
+import { api, requestJson } from "../lib/api";
+import { subtitleAt, type LyricsTrack } from "../lib/lyrics";
 import { formatAudioSpec, formatDuration } from "../lib/format";
 import type { AudioMode, Recording } from "../types";
 import { MaximizeIcon, PauseIcon, PlayIcon, VolumeIcon, VolumeMuteIcon } from "./Icons";
@@ -23,6 +25,7 @@ import { MaximizeIcon, PauseIcon, PlayIcon, VolumeIcon, VolumeMuteIcon } from ".
 import {
   handleStageKey,
   StageArtwork,
+  StageCaption,
   toggleFullscreen,
   TvStage,
   useStageDisplay,
@@ -33,6 +36,8 @@ type Props = {
   mini: boolean;
   onToggleStage: () => void;
   onQueue: () => void;
+  editLyrics: (recording: Recording) => void;
+  lyricsRevision: number;
   report: (message: string) => void;
 };
 const modes = { instrumental: "Karaoke", full: "Original", vocals: "Vocals" };
@@ -186,7 +191,15 @@ function Deck({
   );
 }
 
-export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue, report }: Props) {
+export default function KaraokePlayer({
+  player: p,
+  mini,
+  onToggleStage,
+  onQueue,
+  editLyrics,
+  lyricsRevision,
+  report,
+}: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<AudioMode>("instrumental");
   const [volume, setVolume] = useState(0.9);
@@ -197,12 +210,29 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
   const { full, controlsVisible, revealControls } = useStageDisplay(root);
   const [muted, setMuted] = useState(false);
   const [time, setTime] = useState(0);
+  const [captions, setCaptions] = useState(true);
+  const [lyrics, setLyrics] = useState<{ recordingId: number; track: LyricsTrack } | null>(null);
   const [tv, setTv] = useState<Window | null>(null);
   const tvRef = useRef<Window | null>(null);
   const r = p.recording;
   const singer = p.session.current?.singer;
   const next = p.session.queue.find((e) => p.find(e));
   const duration = r?.duration ?? 0;
+  const recordingId = r?.id;
+  const hasLyrics = !!lyrics && lyrics.recordingId === recordingId;
+  const caption = captions && hasLyrics && !p.delay ? subtitleAt(lyrics.track, time) : "";
+  useEffect(() => {
+    if (!recordingId) return;
+    const controller = new AbortController();
+    requestJson<LyricsTrack | null>("/api/recordings/" + recordingId + "/lyrics", {
+      signal: controller.signal,
+    })
+      .then((track) => {
+        if (!controller.signal.aborted) setLyrics(track ? { recordingId, track } : null);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [recordingId, lyricsRevision]);
   const sourceVideo = useCallback(
     () => root.current?.querySelector<HTMLVideoElement>('[data-active="true"] video'),
     [],
@@ -214,6 +244,9 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
 
   function fullscreen() {
     void toggleFullscreen(root.current, report);
+  }
+  function toggleCaptions() {
+    setCaptions((enabled) => !enabled);
   }
   function switchMix() {
     setMode((current) => (current === "full" ? "instrumental" : "full"));
@@ -288,7 +321,7 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
     if (!r) return;
     function keys(event: KeyboardEvent) {
       if (document.querySelector("dialog[open]")) return;
-      handleStageKey(event, { toggle: p.toggle, fullscreen, switchMix });
+      handleStageKey(event, { toggle: p.toggle, fullscreen, switchMix, toggleCaptions });
     }
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
@@ -317,7 +350,10 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
         win={tv}
         recording={r}
         sourceVideo={sourceVideo}
-        shortcuts={{ toggle: p.toggle, switchMix }}
+        shortcuts={{ toggle: p.toggle, switchMix, toggleCaptions }}
+        caption={caption}
+        captionsEnabled={captions}
+        hasLyrics={hasLyrics}
         playing={p.playing}
         currentTitle={[singer, r.title].filter(Boolean).join(" · ")}
         nextTitle={
@@ -380,6 +416,7 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
                 />
               ),
           )}
+          <StageCaption text={caption} />
           <div className="stage-top-overlay">
             <span className="pill pill-stage">
               {p.delay ? "Starting in " + p.delay : modes[mode]}
@@ -405,6 +442,20 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
               ? "Next · " + [next?.singer, p.next.title].filter(Boolean).join(" · ")
               : "Up next"}
           </button>
+          <button className="btn btn-secondary btn-sm" onClick={() => editLyrics(r)}>
+            Lyrics
+          </button>
+          {hasLyrics && (
+            <button
+              className="icon-btn"
+              aria-label="Subtitles"
+              title="Subtitles (C)"
+              aria-pressed={captions}
+              onClick={toggleCaptions}
+            >
+              <Captions size={18} />
+            </button>
+          )}
           <YouTubePreview url={r.source_url} title={r.title} pause={p.pause} />
           <button className="btn btn-secondary btn-sm" onClick={openTV}>
             <Tv size={15} />

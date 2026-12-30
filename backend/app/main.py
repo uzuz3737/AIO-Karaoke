@@ -14,6 +14,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import models  # noqa: F401 - register all tables before database initialization
 from .api.jobs import router as jobs_router
+from .api.lyrics import router as lyrics_router
 from .api.playback import router as playback_router
 from .api.recordings import router as recordings_router
 from .api.search import router as search_router
@@ -83,6 +84,7 @@ app.add_middleware(
 app.include_router(search_router)
 app.include_router(recordings_router)
 app.include_router(jobs_router)
+app.include_router(lyrics_router)
 app.include_router(playback_router)
 app.include_router(settings_router)
 

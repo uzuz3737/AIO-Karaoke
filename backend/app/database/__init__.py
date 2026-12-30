@@ -48,6 +48,9 @@ def initialize_database() -> None:
             "metrics": "JSON",
             "started_at": "DATETIME",
             "cancel_requested": "BOOLEAN DEFAULT 0",
+            "kind": "VARCHAR(24) NOT NULL DEFAULT 'separation'",
+            "asr_language": "VARCHAR(8)",
+            "replace_lyrics": "BOOLEAN NOT NULL DEFAULT 0",
             "download_video": "BOOLEAN NOT NULL DEFAULT 0",
         },
     }

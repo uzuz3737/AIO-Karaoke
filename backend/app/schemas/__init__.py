@@ -10,6 +10,7 @@ class JobCreate(BaseModel):
 class JobRead(BaseModel):
     id: int
     recording_id: int | None
+    kind: str = "separation"
     current_stage: str
     progress: int
     metrics: dict | None = None

@@ -10,6 +10,8 @@ from ..database import SessionLocal
 from ..database.portable import portable
 from ..models import ProcessingJob, Recording, Song
 from ..services.acquisition import AcquisitionService
+from ..services.asr import ASR_NAME, Transcriber
+from ..services.lyrics import save_track, track_rows
 from ..services.audio import CHANNELS, SAMPLE_RATE, AudioInfo, AudioService
 from ..services.errors import AudioError, CancellationRequested, PipelineError, SeparationError
 from ..services.separation import SeparationService
@@ -24,6 +26,7 @@ class RecordingPipeline:
         self.acquisition = AcquisitionService()
         self.audio = AudioService()
         self.separation = SeparationService()
+        self.transcriber = Transcriber()
         self._inference = asyncio.Lock()
         self._owner: int | None = None
 
@@ -67,13 +70,16 @@ class RecordingPipeline:
             progress=0,
             error_message=None,
         )
+        with SessionLocal() as db:
+            job = db.get(ProcessingJob, job_id)
+        if job and job.kind == "transcription":
+            await self._transcribe(job, recording, update, should_cancel)
+            return
         if not recording.local_audio_path and not recording.source_url:
             raise PipelineError("Recording has no source URL or local audio file")
 
         root = ensure_recording_dirs(recording_id)
-        with SessionLocal() as db:
-            job = db.get(ProcessingJob, job_id)
-            wants_video = bool(job and job.download_video)
+        wants_video = bool(job and job.download_video)
         if wants_video:
             if not recording.download_allowed or not recording.source_url:
                 raise PipelineError("Download permission and a YouTube source are required for stage video")
@@ -199,6 +205,35 @@ class RecordingPipeline:
         if not await self._valid_stems(final_vocals, final_instrumental):
             raise SeparationError("Separated output verification failed")
         update(job_id, status="completed", current_stage="completed", progress=100)
+
+    async def _transcribe(self, job, recording, update, should_cancel):
+        if not recording.vocals_path:
+            raise PipelineError("Separate the track before transcribing its vocals.")
+        source = Path(recording.vocals_path).resolve()
+        if not source.is_relative_to(recording_dir(recording.id).resolve()) or not source.is_file():
+            raise PipelineError("The prepared vocal stem is missing.")
+        update(job.id, current_stage="waiting_for_asr", progress=0)
+        async with self._inference_slot(should_cancel):
+            self._check_cancel(should_cancel)
+            self._owner = job.id
+            try:
+                update(job.id, current_stage="loading_asr", progress=2)
+                track = await self.transcriber.run(
+                    source, job.asr_language,
+                    lambda value: update(job.id, current_stage="transcribing_lyrics", progress=value),
+                    should_cancel,
+                )
+                self._check_cancel(should_cancel)
+                with SessionLocal() as db:
+                    current = db.get(Recording, recording.id)
+                    if current is None:
+                        raise PipelineError("Recording was deleted.")
+                    if not job.replace_lyrics and track_rows(db, recording.id):
+                        raise PipelineError("Saved lyrics changed. Confirm replacement from the Lyrics dialog.")
+                    save_track(db, current, track, model=ASR_NAME)
+                update(job.id, status="completed", current_stage="completed", progress=100)
+            finally:
+                self._owner = None
 
     async def _acquire(self, job_id, recording_id, url, update, should_cancel, *, video=False):
         stage = "acquiring_video" if video else "acquiring_audio"
@@ -398,6 +433,9 @@ class RecordingPipeline:
 
     async def abort(self, job_id: int) -> None:
         if self._owner != job_id:
+            return
+        if self.transcriber.process is not None:
+            await self.transcriber.cancel()
             return
         cancel_active = getattr(self.separation, "cancel_active", None)
         if cancel_active is not None:

@@ -19,6 +19,7 @@ export type LibraryFilter = "all" | "ready" | "unprocessed";
 export type AudioMode = "full" | "instrumental" | "vocals";
 
 export interface ProcessingJob {
+  kind?: string;
   id: number;
   recording_id: number | null;
   current_stage: string;

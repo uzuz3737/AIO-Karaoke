@@ -91,6 +91,7 @@ From a second device, open the server’s actual address, for example `http://19
 | `runtime/<platform>/media/` | FFmpeg and FFprobe from the third-party `@seankit` packages on npm |
 | `runtime/cache/` | pip and npm download caches and default ML caches |
 | `.venv/`, `node_modules/` | Python and frontend dependencies |
+| `models/asr/` | Optional faster-whisper model cache |
 | `models/melband/` | Native model weights downloaded on first use |
 | `engines/uvr6/.venv/` | Standard UVR 6 Python environment |
 | `engines/uvr6/.venv-cuda/` | Optional NVIDIA CUDA 12.8 environment |
@@ -134,6 +135,15 @@ Open **Settings → Models** to browse the catalog bundled with the project-mana
 4. In **Playlists**, save the current song and upcoming songs together. **Play playlist** replaces the lineup. **Append** adds it to the end. The queue, favorites, history and playlists live in `storage/playback.json`. Reloading restores the selected song paused at the beginning. Use one host tab to avoid conflicting updates.
 5. Select the current song in the bottom bar to open **Stage**. **Mixer** controls the backing track, guide vocals, volume and local video timing. Mix settings last until reload. Space toggles playback, M switches mixes, F toggles fullscreen and ? opens keyboard help. Fullscreen keeps the video’s aspect ratio. Move the pointer or tap to show controls. They hide again when you stop moving. **TV display** opens a muted second window. Move it to the TV, then press F or double-click for fullscreen. Space and M also work from the TV window. Audio stays in the studio. Browser autoplay rules and buffering can delay transitions.
 
+## Lyrics and subtitles
+
+Open **Lyrics** on Stage or **More actions → Lyrics and subtitles** in the Library.
+
+1. **Import / edit** accepts timed LRC, SRT and WebVTT. Paste text or open a subtitle file. Use **Edit cues** to correct individual timestamps or lines.
+2. **Find lyrics** searches [LRCLIB](https://lrclib.net/docs) by title and artist and sorts timed results by closeness to the recording length. Preview and save the matching version. Search sends song metadata to LRCLIB. Some recordings may have no timed match or may use a different edit of the song.
+3. **Transcribe** uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on the prepared vocal stem. Install it with `python3 karaoke.py install --asr` and restart. Use `py -3.12` on Windows. The first job downloads the multilingual Small model into `models/asr/`. Audio is processed locally. The job runs on CPU and appears in Processing. Leave language blank to detect it, or enter a code such as `th` or `en`. Review the generated words and timing before singing.
+4. **Timing offset** shifts the whole track. Positive values display lyrics later. Subtitles follow the audio position on Stage, fullscreen and TV. Press **C** to toggle subtitles in either window. **Export WebVTT** includes the saved offset.
+
 ## Move a library
 
 Stop the server and copy the whole `storage/` folder, including the database and any SQLite sidecars, along with your source checkout. Include `models/` to reuse your weights. Exclude `.venv`, `.next`, `out`, `node_modules`, `runtime/` and machine-specific engines. Run step 2 again in the new folder.
@@ -160,6 +170,12 @@ For an audio-only recording that is already ready, use **More actions → Downlo
 - `POST /api/recordings` — save a selected YouTube recording or an existing local audio file.
 - `GET /api/recordings`, `GET /api/recordings/{id}`.
 - `GET /api/recordings/{id}/audio/{normalized|vocals|instrumental}` — stream a recording's stored WAV.
+- `GET /api/recordings/{id}/lyrics` — saved cues and timing offset.
+- `PUT /api/recordings/{id}/lyrics` — import timed text.
+- `PATCH /api/recordings/{id}/lyrics` — set `offset_ms`.
+- `GET /api/recordings/{id}/lyrics/search` — timed lyric matches via LRCLIB.
+- `POST /api/recordings/{id}/lyrics/transcribe` — queue local transcription.
+- `GET /api/recordings/{id}/subtitles.vtt` — export timed subtitles.
 - `GET /api/recordings/{id}/video` — stream a stored source only when it contains a video stream.
 - `POST /api/recordings/{id}/process` — submit processing. Set `allow_download` for permitted downloads and `download_video` to save a stage video at up to 1080p.
 - `POST /api/jobs` — legacy local test job or a recording job.
@@ -203,4 +219,4 @@ This test generates one second of silence, runs the selected engine and probes b
 
 ## Later phases
 
-Lyrics/ASR, alignment engines, synced lyric display, and manual correction remain separate later milestones. No Celery, Redis, PostgreSQL, Docker, or cloud service is required.
+Word-level highlighting and forced alignment of supplied lyrics are later milestones. No Celery, Redis, PostgreSQL, Docker, or cloud service is required.

@@ -20,6 +20,7 @@ import SettingsView from "./SettingsView";
 import { entry, usePlayback } from "../hooks/usePlayback";
 import Setlist from "./Setlist";
 import KaraokePlayer from "./KaraokePlayer";
+import LyricsEditor from "./LyricsEditor";
 import Sidebar from "./Sidebar";
 
 import Modal from "./Modal";
@@ -68,6 +69,9 @@ export default function Dashboard() {
 
   const [searching, setSearching] = useState(false);
 
+  const [lyricsRecording, setLyricsRecording] = useState<Recording | null>(null);
+  const [lyricsRevision, setLyricsRevision] = useState(0);
+  const lyricsChanged = () => setLyricsRevision((revision) => revision + 1);
   const [selected, setSelected] = useState<Recording | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
   const [allowDownload, setAllowDownload] = useState(false);
@@ -302,6 +306,11 @@ export default function Dashboard() {
       if (completedNotified.current.has(completedJob.id)) return;
       completedNotified.current.add(completedJob.id);
       void load({ silent: true });
+      if (completedJob.kind === "transcription") {
+        setLyricsRevision((revision) => revision + 1);
+        showNotice("success", "Transcription ready. Review it under Lyrics and subtitles.");
+        return;
+      }
       if (completedJob.recording_id !== null) {
         const rec = recordings.find((item) => item.id === completedJob.recording_id);
         showNotice(
@@ -323,8 +332,13 @@ export default function Dashboard() {
       if (seen.current.has(job.id)) {
         if (job.status === "completed") handleJobCompleted(job);
         if (job.status === "failed")
-          showNotice("error", "Song preparation failed.", "View processing", () =>
-            navigate("queue"),
+          showNotice(
+            "error",
+            job.kind === "transcription"
+              ? "Lyrics transcription failed."
+              : "Song preparation failed.",
+            "View processing",
+            () => navigate("queue"),
           );
       }
     seen.current = new Set(jobs.filter(isJobActive).map((j) => j.id));
@@ -375,6 +389,7 @@ export default function Dashboard() {
     go: navigate,
     jobs,
     prepare,
+    editLyrics: setLyricsRecording,
     deleting: deletingRecordingId,
     remove: handleDeleteRecording,
   };
@@ -608,6 +623,8 @@ export default function Dashboard() {
           <KaraokePlayer
             player={player}
             mini={!stage}
+            editLyrics={setLyricsRecording}
+            lyricsRevision={lyricsRevision}
             onToggleStage={() => navigate(stage ? previousView.current : "stage")}
             onQueue={goQueue}
             report={(msg) => showNotice("error", msg)}
@@ -628,6 +645,7 @@ export default function Dashboard() {
             ["Ctrl / ⌘ K", "Search"],
             ["Space", "Play or pause"],
             ["M", "Karaoke or original"],
+            ["C", "Show or hide subtitles"],
             ["F", "Fullscreen"],
             ["?", "Keyboard shortcuts"],
           ].map(([key, action]) => (
@@ -645,6 +663,21 @@ export default function Dashboard() {
             setImporting(false);
             setRecordings((old) => [r, ...old.filter((s) => s.id !== r.id)]);
             prepare(r);
+          }}
+        />
+      )}
+      {lyricsRecording && (
+        <LyricsEditor
+          key={lyricsRecording.id}
+          recording={lyricsRecording}
+          close={() => setLyricsRecording(null)}
+          changed={lyricsChanged}
+          jobQueued={(job) => {
+            setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
+            setLyricsRecording(null);
+            showNotice("info", "Lyrics transcription queued.", "View processing", () =>
+              navigate("queue"),
+            );
           }}
         />
       )}

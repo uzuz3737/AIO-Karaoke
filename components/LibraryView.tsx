@@ -27,6 +27,7 @@ export interface Collection {
   player: Playback;
   jobs: ProcessingJob[];
   go: (v: AppView) => void;
+  editLyrics: (song: Recording) => void;
   prepare: (song: Recording, withVideo?: boolean) => void;
   deleting: number | null;
   remove: (song: Recording) => Promise<void>;
@@ -39,7 +40,7 @@ export function matches(r: Recording, q: string) {
 }
 
 export function SongRows({ songs, collection }: { songs: Recording[]; collection: Collection }) {
-  const { player: p, jobs, go, prepare, remove, deleting } = collection;
+  const { player: p, jobs, go, prepare, editLyrics, remove, deleting } = collection;
   const [item, setItem] = useState<Recording | null>(null);
   const selected = item && songs.find((s) => s.id === item.id);
   const active = new Set(jobs.filter(isJobActive).map((j) => j.recording_id));
@@ -184,6 +185,14 @@ export function SongRows({ songs, collection }: { songs: Recording[]; collection
                 Download stage video (up to 1080p)
               </button>
             )}
+            <button
+              onClick={() => {
+                setItem(null);
+                editLyrics(selected);
+              }}
+            >
+              Lyrics and subtitles
+            </button>
             <YouTubePreview url={selected.source_url} title={selected.title} pause={p.pause} />
             <ConfirmButton
               label="Delete recording"

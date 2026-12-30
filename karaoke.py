@@ -73,6 +73,9 @@ def main():
         "--ml", action="store_true", help="Install native MelBand with setup or install"
     )
     parser.add_argument(
+        "--asr", action="store_true", help="Install the local faster-whisper lyric transcription engine",
+    )
+    parser.add_argument(
         "--host",
         type=parse_host,
         help="Bind address (default 127.0.0.1). Use 0.0.0.0 for all IPv4 interfaces on a trusted network.",
@@ -101,6 +104,8 @@ def main():
     if args.fix and args.command != "doctor":
         parser.error("--fix is for doctor. Setup and install already repair missing tools.")
     installing = args.command in ("setup", "install")
+    if args.asr and not installing:
+        parser.error("Use --asr with setup or install.")
     if args.no_uvr and not installing:
         parser.error("Use --no-uvr with setup or install.")
     if args.uvr_gpu and (not installing or args.no_uvr):
@@ -144,6 +149,8 @@ def main():
                 parser.error(f"Could not install pip into .venv: {exc}")
         requirements = "requirements-ml.txt" if args.ml else "requirements.txt"
         run(PYTHON, "-m", "pip", "install", "-r", ROOT / "backend" / requirements)
+        if args.asr:
+            run(PYTHON, "-m", "pip", "install", "-r", ROOT / "backend/requirements-asr.txt")
         run(npm, "ci", "--no-fund", "--no-audit")
         run(npm, "run", "build", env={**os.environ, "NEXT_PUBLIC_API_URL": ""})
         if args.command == "install":

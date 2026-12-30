@@ -7,13 +7,13 @@ Run the launcher from the `AIO-Karaoke` folder. For cloning and first-time insta
 **Linux and macOS**
 
 ```text
-python3 karaoke.py [command] [--local-tools] [--fix] [--no-uvr] [--uvr-gpu] [--ml] [--host HOST] [--port PORT] [--open]
+python3 karaoke.py [command] [--local-tools] [--fix] [--no-uvr] [--uvr-gpu] [--ml] [--asr] [--host HOST] [--port PORT] [--open]
 ```
 
 **Windows PowerShell**
 
 ```text
-py -3.12 karaoke.py [command] [--local-tools] [--fix] [--no-uvr] [--uvr-gpu] [--ml] [--host HOST] [--port PORT] [--open]
+py -3.12 karaoke.py [command] [--local-tools] [--fix] [--no-uvr] [--uvr-gpu] [--ml] [--asr] [--host HOST] [--port PORT] [--open]
 ```
 
 Brackets mark optional arguments. Choose one command. Omitting the command runs `start`.
@@ -22,8 +22,8 @@ Brackets mark optional arguments. Choose one command. Omitting the command runs 
 
 | Command | What it does | Applicable flags |
 | --- | --- | --- |
-| `setup` | Installs UVR 6, its default model, missing tools and dependencies, builds the interface, runs diagnostics and starts the studio. | `--local-tools`, `--no-uvr`, `--uvr-gpu`, `--ml`, `--host HOST`, `--port PORT`, `--open` |
-| `install` | Installs UVR 6, its default model and missing tools, creates or reuses `.venv`, installs dependencies and builds the interface. Exits after the build. | `--local-tools`, `--no-uvr`, `--uvr-gpu`, `--ml` |
+| `setup` | Installs UVR 6, its default model, missing tools and dependencies, builds the interface, runs diagnostics and starts the studio. | `--local-tools`, `--no-uvr`, `--uvr-gpu`, `--ml`, `--asr`, `--host HOST`, `--port PORT`, `--open` |
+| `install` | Installs UVR 6, its default model and missing tools, creates or reuses `.venv`, installs dependencies and builds the interface. Exits after the build. | `--local-tools`, `--no-uvr`, `--uvr-gpu`, `--ml`, `--asr` |
 | `doctor` | Reports tool locations, Python environment and interface availability, and free disk space. | `--fix`, optionally with `--local-tools` |
 | `start` | Starts the installed studio using the existing environment and interface. | `--host HOST`, `--port PORT`, `--open` |
 
@@ -36,6 +36,7 @@ Brackets mark optional arguments. Choose one command. Omitting the command runs 
 | `--fix` | Off | With `doctor`, install missing or broken tool pairs in `runtime/`. Skips the UI build and Python dependency installation. |
 | `--no-uvr` | Off | Skip installation of UVR 6 and Inst HQ 5. Keeps existing engines and settings. |
 | `--uvr-gpu` | Off | Install the project-local NVIDIA CUDA 12.8 UVR runtime on x64 Linux or Windows with `setup` or `install`. Uses the host NVIDIA driver. |
+| `--asr` | Off | Install faster-whisper for local lyric transcription with `setup` or `install`. The first transcription job downloads the Small model. |
 | `--ml` | Off | Also install native MelBand dependencies. Choose MelBand in Settings to use it. |
 | `--host HOST` | `127.0.0.1` | Bind to a local IP or hostname. Use `0.0.0.0` for all IPv4 interfaces or `::` for IPv6. Supply the port separately. |
 | `--port PORT` | `8000` | Selects a local port. Use an available integer from 1 through 65535. |

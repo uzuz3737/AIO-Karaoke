@@ -1,0 +1,214 @@
+"""Store line-timed subtitles against a recording's playback clock."""
+
+import html
+import json
+import re
+from typing import Literal
+
+import httpx
+from pydantic import BaseModel, Field, ValidationError, model_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..models import Alignment, Lyrics, Recording
+
+MAX_TEXT = 300_000
+MAX_CUES = 3_000
+MAX_TIME = 86_400_000
+MAX_OFFSET = 30_000
+LRC_TIMESTAMP = re.compile(r"\[(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?\]")
+CUE_TIMESTAMP = re.compile(r"(?:(\d{1,3}):)?([0-5]\d):([0-5]\d)[.,](\d{3})")
+PROVIDERS = ("import", "lrclib", "faster-whisper")
+
+
+class Cue(BaseModel):
+    start_ms: int = Field(ge=0, lt=MAX_TIME)
+    end_ms: int = Field(gt=0, le=MAX_TIME)
+    text: str = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def positive_duration(self):
+        if self.end_ms <= self.start_ms:
+            raise ValueError("Subtitle end must be after its start.")
+        return self
+
+
+class LyricsTrack(BaseModel):
+    provider: Literal["import", "lrclib", "faster-whisper"]
+    language: str | None = None
+    source_id: int | None = None
+    offset_ms: int = Field(default=0, ge=-MAX_OFFSET, le=MAX_OFFSET)
+    cues: list[Cue] = Field(min_length=1, max_length=MAX_CUES)
+
+
+class LyricsMatch(BaseModel):
+    id: int
+    trackName: str
+    artistName: str
+    duration: float = Field(ge=0)
+    syncedLyrics: str = Field(min_length=1, max_length=MAX_TEXT)
+
+
+def _clean_text(text: str) -> str:
+    return "\n".join(
+        line.strip() for line in html.unescape(re.sub(r"<[^>]*>", "", text)).splitlines()
+        if line.strip()
+    )
+
+
+def _lrc_cues(text: str, duration_ms: int | None) -> list[Cue]:
+    offset = re.search(r"^\s*\[offset:([+-]?\d{1,7})\]\s*$", text, re.I | re.M)
+    shift = int(offset[1]) if offset else 0
+    lines: dict[int, list[str]] = {}
+    for line in text.splitlines():
+        stamps = list(LRC_TIMESTAMP.finditer(line))
+        if not stamps:
+            continue
+        words = _clean_text(line[stamps[-1].end():])
+        for stamp in stamps:
+            minutes, seconds, fraction = stamp.groups()
+            position = max(0, (int(minutes) * 60 + int(seconds)) * 1000
+                           + int((fraction or "0").ljust(3, "0")) + shift)
+            lines.setdefault(position, [])
+            if words and words not in lines[position]:
+                lines[position].append(words)
+            if len(lines) > MAX_CUES:
+                raise ValueError("This subtitle file contains too many timestamps.")
+    timestamps = sorted(lines)
+    cues = []
+    for index, start in enumerate(timestamps):
+        if not lines[start]:
+            continue
+        end = timestamps[index + 1] if index + 1 < len(timestamps) else (
+            duration_ms if duration_ms and duration_ms > start else start + 4000
+        )
+        cues.append(Cue(start_ms=start, end_ms=end, text="\n".join(lines[start])))
+    return cues
+
+
+def _timestamp_ms(text: str) -> int | None:
+    match = CUE_TIMESTAMP.fullmatch(text)
+    if not match:
+        return None
+    hours, minutes, seconds, milliseconds = match.groups()
+    return ((int(hours or 0) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(milliseconds)
+
+
+def _subtitle_cues(text: str) -> list[Cue]:
+    cues = []
+    for block in re.split(r"\n[ \t]*\n", text):
+        lines = block.strip().splitlines()
+        if not lines or lines[0].startswith(("WEBVTT", "NOTE", "STYLE", "REGION")):
+            continue
+        for index, line in enumerate(lines[:2]):
+            match = re.fullmatch(r"(\S+)\s+-->\s+(\S+)(?:\s+.*)?", line.strip())
+            if not match:
+                continue
+            start, end = (_timestamp_ms(value) for value in match.groups())
+            words = _clean_text("\n".join(lines[index + 1:]))
+            if start is None or end is None:
+                raise ValueError("An SRT or WebVTT timestamp is invalid.")
+            if words:
+                cues.append(Cue(start_ms=start, end_ms=end, text=words))
+            break
+        if len(cues) > MAX_CUES:
+            raise ValueError("This subtitle file contains too many cues.")
+    return cues
+
+
+def parse_timed_text(text: str, duration: float | None = None) -> list[Cue]:
+    text = text.strip("\ufeff \r\n\t").replace("\r\n", "\n").replace("\r", "\n")
+    cues = _subtitle_cues(text) if text.startswith("WEBVTT") or " --> " in text else (
+        _lrc_cues(text, round(duration * 1000) if duration else None)
+    )
+    if not cues:
+        raise ValueError("No timed subtitles found. Use LRC, SRT or WebVTT with timestamps.")
+    return sorted(cues, key=lambda cue: cue.start_ms)
+
+
+def track_rows(db: Session, recording_id: int) -> tuple[Lyrics, Alignment] | None:
+    return db.execute(
+        select(Lyrics, Alignment)
+        .join(Alignment, Alignment.lyrics_id == Lyrics.id)
+        .where(
+            Lyrics.recording_id == recording_id,
+            Alignment.recording_id == recording_id,
+            Lyrics.provider.in_(PROVIDERS),
+        )
+        .order_by(Alignment.id.desc())
+        .limit(1)
+    ).one_or_none()
+
+
+def read_track(db: Session, recording_id: int) -> LyricsTrack | None:
+    rows = track_rows(db, recording_id)
+    if rows:
+        lyrics, alignment = rows
+        return LyricsTrack(provider=lyrics.provider, **alignment.alignment_data)
+    return None
+
+
+def save_track(db: Session, recording: Recording, track: LyricsTrack, model: str = "") -> None:
+    rows = track_rows(db, recording.id)
+    if rows:
+        lyrics, alignment = rows
+    else:
+        lyrics = Lyrics(recording_id=recording.id, song_id=recording.song_id)
+        db.add(lyrics)
+        alignment = Alignment(recording_id=recording.id)
+    lyrics.text = "\n".join(cue.text for cue in track.cues)
+    lyrics.language = track.language or "und"
+    lyrics.provider = track.provider
+    lyrics.is_synchronized = True
+    db.flush()
+    alignment.lyrics_id = lyrics.id
+    alignment.model_name = model or "timed text"
+    alignment.model_version = "1"
+    alignment.alignment_data = track.model_dump(exclude={"provider"})
+    db.add(alignment)
+    db.commit()
+
+
+def _vtt_time(milliseconds: int) -> str:
+    seconds, remainder = divmod(milliseconds, 1000)
+    hours, seconds = divmod(seconds, 3600)
+    minutes, seconds = divmod(seconds, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{remainder:03d}"
+
+
+def to_webvtt(track: LyricsTrack, *, offset_ms: int) -> str:
+    parts = ["WEBVTT\n"]
+    for cue in track.cues:
+        end = cue.end_ms + offset_ms
+        if end <= 0:
+            continue
+        start = max(0, cue.start_ms + offset_ms)
+        parts.append(f"{_vtt_time(start)} --> {_vtt_time(end)}\n{html.escape(cue.text, quote=False)}\n")
+    return "\n".join(parts)
+
+
+async def search_lyrics(title: str, artist: str, duration: float | None) -> list[LyricsMatch]:
+    params = {"track_name": title}
+    if artist:
+        params["artist_name"] = artist
+    headers = {"User-Agent": "AIO Karaoke (https://github.com/uzuz3737/AIO-Karaoke)"}
+    async with httpx.AsyncClient(timeout=8, headers=headers) as client:
+        async with client.stream("GET", "https://lrclib.net/api/search", params=params) as response:
+            response.raise_for_status()
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > 2_000_000:
+                    raise ValueError("The lyric provider returned too much data.")
+    payload = json.loads(body)
+    if not isinstance(payload, list):
+        raise ValueError("Invalid response from the lyric provider.")
+    matches = []
+    for item in payload:
+        try:
+            matches.append(LyricsMatch.model_validate(item))
+        except ValidationError:
+            continue
+    if duration:
+        matches.sort(key=lambda match: abs(match.duration - duration))
+    return matches[:10]
