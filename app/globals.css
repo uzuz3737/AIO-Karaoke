@@ -2194,26 +2194,87 @@ kbd {
 .stage-actions {
   margin-top: 12px;
 }
-.studio-player:fullscreen {
-  display: flex;
-  flex-direction: column;
-  background: #070809;
-  overflow: auto;
+.studio-player:fullscreen,
+.tv-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  overflow: hidden;
+  outline: none;
 }
+
+.tv-stage {
+  height: 100dvh;
+}
+
 .studio-player:fullscreen .stage-viewport {
+  position: absolute;
+  inset: 0;
+  height: 100%;
   max-height: none;
   min-height: 0;
-  flex: 1;
+  border-radius: 0;
   aspect-ratio: auto;
 }
+
 .studio-player:fullscreen .stage-actions {
-  padding: 8px 16px;
+  position: absolute;
+  inset: auto 0 var(--bar);
+  z-index: 7;
+  padding: 10px 16px;
   margin: 0;
+  background: rgba(13, 14, 17, 0.92);
 }
+
 .studio-player:fullscreen .bar {
-  position: static;
-  flex-shrink: 0;
+  position: absolute;
+  background: rgba(13, 14, 17, 0.95);
 }
+
+.tv-overlay {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 16px 20px;
+  background: rgba(13, 14, 17, 0.95);
+}
+
+.tv-overlay .song-copy {
+  flex: 1 1 220px;
+}
+
+.studio-player:fullscreen :is(.stage-actions, .bar, .stage-top-overlay),
+.tv-overlay {
+  transition: opacity 160ms ease;
+}
+
+.studio-player:fullscreen[data-controls-hidden="true"]:not(
+    :has(dialog[open], .stage-actions :focus-visible, .bar :focus-visible)
+  )
+  :is(.stage-actions, .bar, .stage-top-overlay),
+.tv-stage[data-controls-hidden="true"]:not(:has(.tv-overlay :focus-visible)) .tv-overlay {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.studio-player:fullscreen[data-controls-hidden="true"]:not(
+    :has(dialog[open], .stage-actions :focus-visible, .bar :focus-visible)
+  ),
+.studio-player:fullscreen[data-controls-hidden="true"]:not(
+    :has(dialog[open], .stage-actions :focus-visible, .bar :focus-visible)
+  )
+  *,
+.tv-stage[data-controls-hidden="true"]:not(:has(.tv-overlay :focus-visible)),
+.tv-stage[data-controls-hidden="true"]:not(:has(.tv-overlay :focus-visible)) * {
+  cursor: none;
+}
+
 .bar {
   position: fixed;
   inset: auto 0 0;

@@ -12,12 +12,21 @@ import {
 import Modal from "./Modal";
 import YouTubePreview from "./YouTubePreview";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Playback } from "../hooks/usePlayback";
 import { api } from "../lib/api";
 import { formatAudioSpec, formatDuration } from "../lib/format";
 import type { AudioMode, Recording } from "../types";
-import { MaximizeIcon, MicIcon, PauseIcon, PlayIcon, VolumeIcon, VolumeMuteIcon } from "./Icons";
+import { MaximizeIcon, PauseIcon, PlayIcon, VolumeIcon, VolumeMuteIcon } from "./Icons";
+
+import {
+  handleStageKey,
+  StageArtwork,
+  toggleFullscreen,
+  TvStage,
+  useStageDisplay,
+} from "./StageDisplay";
 
 type Props = {
   player: Playback;
@@ -171,22 +180,7 @@ function Deck({
           onError={() => setFailedVideoPath(r.local_audio_path)}
         />
       ) : (
-        <div className="stage-artwork">
-          {r.thumbnail_url ? (
-            <>
-              <img src={r.thumbnail_url} alt="" className="stage-artwork-blur" />
-              <div className="stage-artwork-scrim" />
-              <img src={r.thumbnail_url} alt="" className="stage-artwork-cover" />
-            </>
-          ) : (
-            <div className="stage-artwork-fallback">
-              <div className="stage-glyph">
-                <MicIcon size={38} />
-              </div>
-              <strong>{r.title}</strong>
-            </div>
-          )}
-        </div>
+        <StageArtwork recording={r} />
       )}
     </div>
   );
@@ -200,102 +194,101 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
   const [backing, setBacking] = useState(1);
   const [offset, setOffset] = useState(0);
   const [mix, setMix] = useState(false);
-  const [full, setFull] = useState(false);
-  useEffect(() => {
-    const changed = () => setFull(!!document.fullscreenElement);
-    document.addEventListener("fullscreenchange", changed);
-    return () => document.removeEventListener("fullscreenchange", changed);
-  }, []);
+  const { full, controlsVisible, revealControls } = useStageDisplay(root);
   const [muted, setMuted] = useState(false);
   const [time, setTime] = useState(0);
-  const tv = useRef<Window | null>(null);
+  const [tv, setTv] = useState<Window | null>(null);
+  const tvRef = useRef<Window | null>(null);
   const r = p.recording;
   const singer = p.session.current?.singer;
   const next = p.session.queue.find((e) => p.find(e));
   const duration = r?.duration ?? 0;
+  const sourceVideo = useCallback(
+    () => root.current?.querySelector<HTMLVideoElement>('[data-active="true"] video'),
+    [],
+  );
+
   useEffect(() => {
     setTime(0);
   }, [p.turn]);
+
   function fullscreen() {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void root.current?.requestFullscreen?.().catch(() => report("Fullscreen unavailable."));
+    void toggleFullscreen(root.current, report);
+  }
+  function switchMix() {
+    setMode((current) => (current === "full" ? "instrumental" : "full"));
   }
   function openTV() {
-    const w = window.open("", "karaoke-stage", "popup,width=1000,height=640");
-    if (!w) {
+    if (tvRef.current && !tvRef.current.closed) {
+      tvRef.current.focus();
+      return;
+    }
+    const url = new URL("/tv.html", location.origin);
+    const popup = window.open(url, "karaoke-stage", "popup,width=1000,height=640");
+    if (!popup) {
       report("Allow pop-ups for the TV display.");
       return;
     }
-    tv.current = w;
-    const doc = w.document;
-    doc.title = "AIO Karaoke · Stage";
-    doc.body.style.cssText =
-      "margin:0;background:#08090c;color:white;text-align:center;font:600 2.8vw system-ui;display:grid;align-content:center;height:100vh";
-    const video = doc.createElement("video");
-    video.muted = true;
-    video.playsInline = true;
-    video.style.cssText = "width:100%;height:78vh;object-fit:contain";
-    const title = doc.createElement("div"),
-      subtitle = doc.createElement("div");
-    subtitle.style.cssText = "color:#b8f35a;font-size:2vw";
-    doc.body.replaceChildren(video, title, subtitle);
-    doc.body.ondblclick = () =>
-      doc.fullscreenElement ? doc.exitFullscreen() : doc.body.requestFullscreen();
-    w.focus();
+    tvRef.current = popup;
+    popup.focus();
+    const deadline = Date.now() + 6500;
+    const ready = window.setInterval(() => {
+      if (popup.closed || tvRef.current !== popup) {
+        window.clearInterval(ready);
+        return;
+      }
+      if (Date.now() > deadline) {
+        window.clearInterval(ready);
+        report("The TV display could not load.");
+        popup.close();
+        return;
+      }
+      // Wait for the same-origin document before mounting the portal.
+      let doc: Document;
+      try {
+        doc = popup.document;
+        if (doc.URL !== url.href || !doc.body) return;
+      } catch {
+        return;
+      }
+      window.clearInterval(ready);
+      const style = doc.createElement("style");
+      style.textContent = Array.from(document.styleSheets)
+        .filter((sheet) => !sheet.href || new URL(sheet.href).origin === location.origin)
+        .flatMap((sheet) => Array.from(sheet.cssRules, (rule) => rule.cssText))
+        .join("\n");
+      doc.head.append(style);
+      popup.addEventListener(
+        "pagehide",
+        () => {
+          if (tvRef.current === popup) {
+            tvRef.current = null;
+            setTv(null);
+          }
+        },
+        { once: true },
+      );
+      setTv(popup);
+    }, 40);
   }
-  useEffect(
-    () => () => {
-      tv.current?.close();
-    },
-    [],
-  );
+
   useEffect(() => {
-    if (!r) {
-      tv.current?.close();
-      return;
-    }
-    const timer = setInterval(() => {
-      const w = tv.current;
-      if (!w || w.closed) return;
-      const doc = w.document;
-      const mirror = doc.querySelector("video");
-      if (!mirror) return;
-      const original = root.current?.querySelector<HTMLVideoElement>('[data-active="true"] video');
-      mirror.hidden = !original;
-      if (original) {
-        if (mirror.src !== original.src) mirror.src = original.src;
-        if (mirror.readyState && Math.abs(mirror.currentTime - original.currentTime) > 0.16)
-          mirror.currentTime = original.currentTime;
-        if (original.paused) mirror.pause();
-        else if (mirror.paused) void mirror.play().catch(() => {});
-      } else if (!mirror.paused) mirror.pause();
-      doc.body.children[1].textContent = [singer, r.title].filter(Boolean).join(" · ");
-      doc.body.children[2].textContent = p.delay
-        ? "Starting in " + p.delay
-        : p.next
-          ? "Up next · " + [next?.singer, p.next.title].filter(Boolean).join(" · ")
-          : "";
-    }, 250);
-    return () => clearInterval(timer);
-  }, [r, singer, p.next, p.delay, next]);
+    const closeTV = () => tvRef.current?.close();
+    window.addEventListener("pagehide", closeTV);
+    return () => {
+      window.removeEventListener("pagehide", closeTV);
+      closeTV();
+    };
+  }, []);
+  useEffect(() => {
+    if (!r) tvRef.current?.close();
+  }, [r]);
+
   useEffect(() => {
     if (!r) return;
-    function keys(e: KeyboardEvent) {
-      if (
-        document.querySelector("dialog[open]") ||
-        e.metaKey ||
-        e.ctrlKey ||
-        e.altKey ||
-        e.repeat ||
-        (e.target as HTMLElement)?.closest("dialog,input,textarea,select,button,[contenteditable]")
-      )
-        return;
-      if (e.code === "Space") {
-        e.preventDefault();
-        p.toggle();
-      }
-      if (e.key.toLowerCase() === "f") fullscreen();
-      if (e.key.toLowerCase() === "m") setMode((m) => (m === "full" ? "instrumental" : "full"));
+    function keys(event: KeyboardEvent) {
+      if (document.querySelector("dialog[open]")) return;
+      handleStageKey(event, { toggle: p.toggle, fullscreen, switchMix });
     }
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
@@ -315,8 +308,50 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
       ))}
     </div>
   );
+  const tvDisplay =
+    tv &&
+    !tv.closed &&
+    r &&
+    createPortal(
+      <TvStage
+        win={tv}
+        recording={r}
+        sourceVideo={sourceVideo}
+        shortcuts={{ toggle: p.toggle, switchMix }}
+        playing={p.playing}
+        currentTitle={[singer, r.title].filter(Boolean).join(" · ")}
+        nextTitle={
+          p.delay
+            ? "Starting in " + p.delay
+            : p.next
+              ? "Up next · " + [next?.singer, p.next.title].filter(Boolean).join(" · ")
+              : ""
+        }
+        mixLabel={modes[mode]}
+        previous={p.session.history.length ? p.previous : undefined}
+        next={p.next ? () => p.advance() : undefined}
+        report={report}
+      />,
+      tv.document.body,
+    );
   return (
-    <div ref={root} className={"studio-player" + (compact ? " mini" : "")}>
+    <div
+      ref={root}
+      className={"studio-player" + (compact ? " mini" : "")}
+      tabIndex={-1}
+      data-controls-hidden={!controlsVisible}
+      onPointerMove={(event) => {
+        if (full && (event.target as Node).ownerDocument === document) revealControls();
+      }}
+      onPointerDown={(event) => {
+        if (
+          full &&
+          event.pointerType === "touch" &&
+          (event.target as Node).ownerDocument === document
+        )
+          revealControls();
+      }}
+    >
       {r && (
         <div className="stage-viewport" onClick={p.toggle}>
           {[r, p.next].map(
@@ -375,9 +410,11 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
             <Tv size={15} />
             TV display
           </button>
-          <button className="icon-btn" aria-label="Fullscreen" onClick={fullscreen}>
-            <MaximizeIcon size={18} />
-          </button>
+          {!full && (
+            <button className="icon-btn" aria-label="Fullscreen" onClick={fullscreen}>
+              <MaximizeIcon size={18} />
+            </button>
+          )}
         </div>
       )}
       <div className="bar">
@@ -385,7 +422,7 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
           className="playing-info"
           disabled={!r}
           onClick={full ? fullscreen : onToggleStage}
-          title={compact ? "Open stage" : "Minimize"}
+          title={full ? "Exit fullscreen" : compact ? "Open stage" : "Minimize"}
         >
           <span className="cover">
             {r?.thumbnail_url ? <img src={r.thumbnail_url} alt="" /> : <Music2 size={22} />}
@@ -440,7 +477,9 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
               disabled={!duration}
               aria-label="Seek position"
               style={
-                { "--fill": (duration ? (time / duration) * 100 : 0) + "%" } as React.CSSProperties
+                {
+                  "--fill": (duration ? (time / duration) * 100 : 0) + "%",
+                } as React.CSSProperties
               }
               onChange={(e) => {
                 const target = Number(e.target.value);
@@ -575,6 +614,7 @@ export default function KaraokePlayer({ player: p, mini, onToggleStage, onQueue,
           </div>
         </Modal>
       )}
+      {tvDisplay}
     </div>
   );
 }
