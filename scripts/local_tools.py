@@ -47,8 +47,17 @@ def configure(root):
     configure_uvr(root)
 
 
-def managed_python(root):
-    return root / "engines/uvr6/.venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+def managed_python(root, *, cuda=None):
+    folder = root / "engines/uvr6"
+    executable = "Scripts/python.exe" if WINDOWS else "bin/python"
+    gpu = folder / ".venv-cuda"
+    if cuda is None:
+        cuda = (gpu / ".ready").is_file() and (gpu / executable).is_file()
+    return (gpu if cuda else folder / ".venv") / executable
+
+
+def managed_interpreters(root):
+    return (managed_python(root, cuda=False), managed_python(root, cuda=True))
 
 
 def configure_uvr(root):
@@ -56,7 +65,7 @@ def configure_uvr(root):
     python = managed_python(root)
     bundled = root / "engines/uvr6" / ("UVR_CLI.exe" if os.name == "nt" else "UVR_CLI")
     if os.getenv("UVR_PYTHON") or os.getenv("UVR_CLI"):
-        if os.getenv("UVR_PYTHON") != str(python):
+        if os.getenv("UVR_PYTHON") not in [str(path) for path in managed_interpreters(root)]:
             return
     elif bundled.is_file():
         os.environ["UVR_CLI"] = str(bundled)

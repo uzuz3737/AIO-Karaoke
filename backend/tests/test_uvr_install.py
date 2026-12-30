@@ -96,3 +96,62 @@ def test_managed_reporter_writes_progress(tmp_path, monkeypatch):
     reporter.on_progress(57.4)
     assert reporter.last_progress == 57.4
     assert json.loads(path.read_text()) == {"phase": "inferring", "percent": 57}
+
+
+def test_gpu_upgrade_preserves_cpu_and_switches_only_after_ready(installer, tmp_path, monkeypatch):
+    monkeypatch.setattr(installer, "gpu_target_supported", lambda: True)
+    cpu, cuda = installer.local_tools.managed_interpreters(tmp_path)
+    cpu.parent.mkdir(parents=True)
+    cpu.touch()
+    assert installer.local_tools.managed_python(tmp_path) == cpu
+
+    def install(root, interpreter, *, cuda):
+        assert cuda
+        assert installer.local_tools.managed_python(root) == cpu
+        interpreter.parent.mkdir(parents=True)
+        interpreter.touch()
+
+    package = Mock(side_effect=install)
+    monkeypatch.setattr(installer, "install_package", package)
+    monkeypatch.setattr(installer, "ensure_model", Mock())
+    installer.ensure(tmp_path, gpu=True)
+    assert installer.command()[0] == str(cuda)
+    assert cpu.is_file()
+    assert installer.local_tools.managed_python(tmp_path) == cuda
+
+    monkeypatch.delenv("UVR_PYTHON")
+    installer.ensure(tmp_path)
+    package.assert_called_once_with(tmp_path, cuda, cuda=True)
+
+
+def test_failed_gpu_upgrade_keeps_existing_cpu_runtime(installer, tmp_path, monkeypatch):
+    monkeypatch.setattr(installer, "gpu_target_supported", lambda: True)
+    cpu, cuda = installer.local_tools.managed_interpreters(tmp_path)
+    for python in (cpu, cuda):
+        python.parent.mkdir(parents=True)
+        python.touch()
+    monkeypatch.setattr(installer, "install_package", Mock(side_effect=OSError("Install failed")))
+    with pytest.raises(OSError, match="Install failed"):
+        installer.ensure(tmp_path, gpu=True)
+    assert installer.local_tools.managed_python(tmp_path) == cpu
+    assert installer.command()[0] == str(cpu)
+
+
+def test_gpu_pip_plan_uses_cuda_wheels_and_gpu_onnx(installer, tmp_path, monkeypatch):
+    cuda_python = installer.local_tools.managed_python(tmp_path, cuda=True)
+    cuda_python.parent.mkdir(parents=True)
+    monkeypatch.setattr(installer.venv, "create", Mock())
+    monkeypatch.setattr(installer.local_tools, "seed_pip", Mock())
+
+    def fetch(_, folder):
+        archive = folder / "fixture.zip"
+        archive.touch()
+        return archive
+
+    monkeypatch.setattr(installer.local_tools, "fetch", fetch)
+    installer.install_package(tmp_path, cuda_python, cuda=True)
+    pytorch, uvr = (call.args[0] for call in installer.subprocess.run.call_args_list)
+    assert "https://download.pytorch.org/whl/cu128" in pytorch
+    assert "torch==2.11.0+cu128" in pytorch
+    assert "onnxruntime-gpu>=1.21,<1.27" in uvr
+    assert "onnxruntime>=1.17" not in uvr

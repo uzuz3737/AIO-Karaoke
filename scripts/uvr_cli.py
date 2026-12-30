@@ -1,5 +1,6 @@
 """Headless UVR entry point for the project-managed environment."""
 
+from importlib.metadata import PackageNotFoundError, version
 import json
 import sys
 from pathlib import Path
@@ -40,6 +41,16 @@ if __name__ == "__main__":
     import onnxruntime
 
     onnxruntime.disable_telemetry_events()
+
+    # PyTorch and ORT share CUDA and cuDNN libraries in the managed NVIDIA build.
+    # Keep the default CPU/Apple installations on the original import path.
+    if sys.argv[1:2] == ["separate"] and "--cpu" not in sys.argv:
+        try:
+            version("onnxruntime-gpu")
+        except PackageNotFoundError:
+            pass
+        else:
+            import torch  # noqa: F401  Load bundled CUDA/cuDNN before the ORT session.
 
     from uvr6 import cli
 

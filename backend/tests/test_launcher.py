@@ -38,7 +38,7 @@ def test_setup_builds_and_launches(launcher, monkeypatch):
     assert pip.args[-1].name == "requirements-ml.txt"
     assert ci.args[:2] == ("npm", "ci")
     assert build.args == ("npm", "run", "build")
-    launcher.uvr_install.ensure.assert_called_once_with(launcher.ROOT)
+    launcher.uvr_install.ensure.assert_called_once_with(launcher.ROOT, gpu=False)
     launcher.doctor.assert_called_once()
     args = launcher.start.call_args.args[0]
     assert args.host == "127.0.0.1" and args.port == 8100 and args.open
@@ -143,3 +143,11 @@ def test_install_without_uvr(launcher, monkeypatch):
     launcher.main()
     launcher.uvr_install.ensure.assert_not_called()
     launcher.run.assert_called()
+
+
+def test_install_uvr_gpu(launcher, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["karaoke.py", "install", "--uvr-gpu"])
+    monkeypatch.setattr(launcher.uvr_install, "gpu_target_supported", lambda: True)
+    launcher.main()
+    launcher.uvr_install.ensure.assert_called_once_with(launcher.ROOT, gpu=True)
+    launcher.start.assert_not_called()

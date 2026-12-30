@@ -33,6 +33,7 @@ def doctor():
         print("Repair missing tools with: python karaoke.py doctor --fix")
     uvr = uvr_install.command()
     print("UVR 6", shutil.which(uvr[0]) or "missing, run karaoke.py install")
+    print("UVR compute", uvr_install.device_info())
     if models := os.getenv("UVR_MODELS_DIR"):
         print("UVR models", models)
     print("MelBand models", os.environ["MELBAND_MODELS_DIR"])
@@ -79,6 +80,10 @@ def main():
     parser.add_argument(
         "--no-uvr", action="store_true", help="Skip the default UVR 6 and model installation"
     )
+    parser.add_argument(
+        "--uvr-gpu", action="store_true",
+        help="Install the project-local UVR NVIDIA CUDA runtime on x64 Linux or Windows",
+    )
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--open", action="store_true", help="Open the studio in the local browser")
     parser.add_argument("--fix", action="store_true", help="Install missing tools with doctor")
@@ -98,6 +103,10 @@ def main():
     installing = args.command in ("setup", "install")
     if args.no_uvr and not installing:
         parser.error("Use --no-uvr with setup or install.")
+    if args.uvr_gpu and (not installing or args.no_uvr):
+        parser.error("Use --uvr-gpu with setup or install without --no-uvr.")
+    if args.uvr_gpu and not uvr_install.gpu_target_supported():
+        parser.error("--uvr-gpu is for NVIDIA CUDA on x64 Linux and Windows.")
     if args.local_tools and not (installing or args.fix):
         parser.error("Use --local-tools with setup, install or doctor --fix.")
     os.chdir(ROOT)
@@ -118,7 +127,7 @@ def main():
     if installing:
         if not args.no_uvr:
             try:
-                uvr_install.ensure(ROOT)
+                uvr_install.ensure(ROOT, gpu=args.uvr_gpu)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 parser.error(
                     f"UVR 6 setup failed: {exc}. Retry install or use --no-uvr for playback only."

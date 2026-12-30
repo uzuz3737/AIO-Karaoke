@@ -35,14 +35,16 @@ def ensure_model(folder):
         local_tools.fetch(model, Path(tmp)).replace(path)
 
 
-def install_package(root, python):
+def install_package(root, python, *, cuda=False):
     env = python.parents[1]
     venv.create(env, with_pip=find_spec("ensurepip") is not None)
     local_tools.seed_pip(root, python)
     pip = [str(python), "-m", "pip", "install", "--timeout", "120"]
     # Match torch, torchaudio and torchvision. Avoid the large NVIDIA wheels on CPU hosts.
-    suffix = "" if sys.platform == "darwin" else "+cpu"
-    index = ["--extra-index-url", "https://download.pytorch.org/whl/cpu"] if suffix else []
+    flavor = "cu128" if cuda else ("cpu" if sys.platform != "darwin" else None)
+    suffix = f"+{flavor}" if flavor else ""
+    index = ["--index-url", f"https://download.pytorch.org/whl/{flavor}"] if flavor else []
+    runtime = "onnxruntime-gpu>=1.21,<1.27" if cuda else "onnxruntime>=1.17"
     with tempfile.TemporaryDirectory(dir=env.parent) as tmp:
         archive = Path(tmp) / "uvr6.zip"
         local_tools.fetch(SPEC["source"], Path(tmp)).rename(archive)
@@ -56,28 +58,48 @@ def install_package(root, python):
             ],
             check=True,
         )
-        subprocess.run([*pip, str(archive), "onnxruntime>=1.17"], check=True)
+        subprocess.run([*pip, str(archive), runtime], check=True)
 
 
-def ensure(root):
+def gpu_target_supported():
+    return local_tools.target() in ("linux-x64", "win32-x64")
+
+
+def cli_installed(python):
+    return python.is_file() and subprocess.run(
+        [python, "-m", "uvr6.cli", "--version"], capture_output=True, timeout=60,
+    ).returncode == 0
+
+
+def ensure(root, *, gpu=False):
     local_tools.configure_uvr(root)
-    python = local_tools.managed_python(root)
-    external = os.getenv("UVR_PYTHON") != str(python) and (
-        os.getenv("UVR_PYTHON") or os.getenv("UVR_CLI") or shutil.which("UVR_CLI")
-    )
+    active = os.getenv("UVR_PYTHON")
+    external = (
+        active and active not in [str(path) for path in local_tools.managed_interpreters(root)]
+    ) or (not active and (os.getenv("UVR_CLI") or shutil.which("UVR_CLI")))
+    if gpu and external:
+        raise ValueError("An external UVR is configured. Use its GPU setup or clear the UVR override.")
+    if gpu and not gpu_target_supported():
+        raise ValueError("--uvr-gpu needs 64-bit x86 Linux or Windows with an NVIDIA GPU.")
+
     if not external:
-        if (
-            not python.is_file()
-            or subprocess.run(
-                [python, "-m", "uvr6.cli", "--version"], capture_output=True, timeout=60
-            ).returncode
-        ):
-            print(
-                "Installing UVR 6 in engines/uvr6. The first install can take several minutes.",
-                flush=True,
-            )
-            install_package(root, python)
-            local_tools.configure_uvr(root)
+        _, cuda = local_tools.managed_interpreters(root)
+        if gpu:
+            python = cuda
+        else:
+            python = Path(active) if active else local_tools.managed_python(root)
+        is_cuda = python == cuda
+        ready = python.parents[1] / ".ready" if is_cuda else None
+        if not cli_installed(python) or (ready is not None and not ready.is_file()):
+            build = "NVIDIA CUDA" if is_cuda else "standard"
+            print(f"Installing UVR 6 ({build}) in {python.parents[1]}.", flush=True)
+            if ready is not None:
+                ready.unlink(missing_ok=True)
+                install_package(root, python, cuda=True)
+            else:
+                install_package(root, python)
+        os.environ["UVR_PYTHON"] = str(python)
+        local_tools.configure_uvr(root)
         ensure_model(Path(os.environ["UVR_MODELS_DIR"]) / "MDX_Net_Models")
     result = subprocess.run([*command(), "list-models"], capture_output=True, timeout=120)
     if result.returncode:
@@ -92,4 +114,17 @@ def ensure(root):
             print(f"External UVR has no {MODEL}. Choose an installed two-stem model in Settings.")
             return
         raise ValueError(f"UVR did not recognize {MODEL}.")
+    if not external and ready is not None:
+        ready.touch()
     print(f"UVR 6 ready with {MODEL}.")
+
+
+def device_info():
+    uvr = command()
+    if not shutil.which(uvr[0]):
+        return "unavailable"
+    try:
+        result = subprocess.run([*uvr, "devices"], capture_output=True, timeout=15, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return "device probe unavailable"
+    return next(iter(result.stdout.decode(errors="replace").splitlines()), "device probe unavailable")

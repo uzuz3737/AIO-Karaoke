@@ -92,7 +92,8 @@ From a second device, open the server’s actual address, for example `http://19
 | `runtime/cache/` | pip and npm download caches and default ML caches |
 | `.venv/`, `node_modules/` | Python and frontend dependencies |
 | `models/melband/` | Native model weights downloaded on first use |
-| `engines/uvr6/.venv/` | Isolated UVR 6 Python environment |
+| `engines/uvr6/.venv/` | Standard UVR 6 Python environment |
+| `engines/uvr6/.venv-cuda/` | Optional NVIDIA CUDA 12.8 environment |
 | `models/uvr6/MDX_Net_Models/` | Managed Inst HQ 5 and optional Inst HQ 4 weights |
 | `runtime/uvr6/` | Managed UVR settings, logs and cache |
 | `storage/` | Library, playlists, settings and recordings |
@@ -107,7 +108,17 @@ Node.js and media tool downloads target x64 and ARM64 Linux, macOS and Windows. 
 
 **Upgrading an existing library** preserves saved preferences and explicit MelBand settings. To switch, open **Settings → Separation**, select **UVR 6 CLI**, choose **MDX** and save. The default model name is `UVR-MDX-NET Inst HQ 5`. Select `auto` or `cpu`.
 
-For a GPU build or an existing model library, configure `UVR_CLI` or `UVR_PYTHON` before installing and starting. Setup also recognizes a bundled `engines/uvr6/UVR_CLI` or a CLI on PATH. External installations manage their own weights. Set `UVR_MODELS_DIR` to override the model location. Use the exact two-stem model name from [UVR's list-models command](https://github.com/Anjok07/ultimatevocalremovergui/blob/v6.0.3/docs/COMMAND_LINE.md). The adapter expects one vocals and one instrumental WAV at 44.1 kHz stereo.
+**NVIDIA GPU on x64 Linux or Windows.** First check that `nvidia-smi` sees the GPU on the machine running Karaoke. Stop the server and run these steps on that machine.
+
+```bash
+python3 karaoke.py install --uvr-gpu
+python3 karaoke.py doctor
+python3 karaoke.py start
+```
+
+On Windows, use `py -3.12` in place of `python3`. This installs CUDA 12.8 PyTorch and ONNX Runtime GPU in a separate project-local environment, which the launcher picks up once setup succeeds. It may take several GB. In **Settings → Separation**, choose **Auto**. The **UVR compute** diagnostic reports the device UVR detects. If it still shows CPU only, check the server’s NVIDIA driver or container GPU access. CPU remains available as a setting. Existing stems are reused, so test GPU processing with a new recording.
+
+For a custom GPU build or an existing model library, configure `UVR_CLI` or `UVR_PYTHON` before installing and starting. Setup also recognizes a bundled `engines/uvr6/UVR_CLI` or a CLI on PATH. External installations manage their own weights. Set `UVR_MODELS_DIR` to override the model location. Use the exact two-stem model name from [UVR's list-models command](https://github.com/Anjok07/ultimatevocalremovergui/blob/v6.0.3/docs/COMMAND_LINE.md). The adapter expects one vocals and one instrumental WAV at 44.1 kHz stereo.
 
 **MelBand** remains available through `python3 karaoke.py install --ml` with Git installed. On Windows substitute `py -3.12` for `python3`. Choose MelBand in Settings. The first inference may download weights. Use `MELBAND_MODELS_DIR` to reuse a compatible cache.
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Lock
 
 from .storage import ROOT_DIR
-from .uvr import command
+from .uvr import command, managed_interpreters
 
 MANIFEST = json.loads((ROOT_DIR / "scripts/tools.lock.json").read_text("utf8"))["uvr6"]
 MODELS = {"hq5": MANIFEST["model"], "hq4": MANIFEST["hq4"]}
@@ -18,17 +18,11 @@ FOLDER = ROOT_DIR / "models/uvr6"
 lock = Lock()
 
 
-def managed_python() -> Path:
-    return ROOT_DIR / "engines/uvr6/.venv" / (
-        "Scripts/python.exe" if os.name == "nt" else "bin/python"
-    )
-
-
 def managed() -> bool:
-    python = managed_python()
+    python = Path(command()[0])
     return (
-        python.is_file()
-        and Path(command()[0]) == python
+        python in managed_interpreters()
+        and python.is_file()
         and Path(os.getenv("UVR_MODELS_DIR", FOLDER)).resolve() == FOLDER.resolve()
     )
 
@@ -56,7 +50,7 @@ def pinned_models() -> list[dict]:
 
 
 def upstream(key: str | None = None) -> dict:
-    args = [str(managed_python()), str(ROOT_DIR / "scripts/uvr_catalog.py")]
+    args = [command()[0], str(ROOT_DIR / "scripts/uvr_catalog.py")]
     if key is not None:
         args.append(key)
     return json.loads(subprocess.check_output(args, timeout=3600 if key else 20))

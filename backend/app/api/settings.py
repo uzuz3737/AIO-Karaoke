@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException
 from ..schemas import SettingsUpdate
 from ..services import model_catalog
 from ..services.uvr import command as uvr_command
+from ..services.uvr import device_info as uvr_device_info
 from ..services.separation import load_settings, save_settings
 from ..services.storage import ROOT_DIR, STORAGE_DIR
 
@@ -55,6 +56,7 @@ def system_info() -> dict[str, str]:
     return {
         "python": platform.python_version(),
         "uvr6": "configured" if shutil.which(uvr_command()[0]) else "not-installed",
+        "uvr_device": uvr_device_info(),
         "pytorch": package_version("torch"),
         "melband_roformer": package_version("melband-roformer-infer"),
         "fastapi": package_version("fastapi"),

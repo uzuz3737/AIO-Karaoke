@@ -10,7 +10,7 @@ import ConfirmButton from "./ConfirmButton";
 import { AlertIcon, CheckIcon, CpuIcon, RefreshIcon } from "./Icons";
 
 const DEVICE_PRESETS = [
-  { id: "auto", label: "Auto", hint: "CUDA if available" },
+  { id: "auto", label: "Auto", hint: "GPU when available" },
   { id: "cpu", label: "CPU", hint: "Compatible everywhere" },
   { id: "cuda:0", label: "CUDA 0", hint: "Primary GPU" },
 ] as const;
@@ -26,6 +26,7 @@ const CORE_INFO: Array<[string, string]> = [
 
 const STACK_INFO: Array<[string, string]> = [
   ["uvr6", "UVR 6 CLI"],
+  ["uvr_device", "UVR compute detection"],
   ["pytorch", "MelBand PyTorch"],
   ["melband_roformer", "MelBand RoFormer"],
   ["yt_dlp", "yt-dlp"],
@@ -332,6 +333,23 @@ export default function SettingsView({
 
             <div className="field-group">
               <label htmlFor="setting-device">Compute device</label>
+              {engine === "uvr6" && data.info.uvr_device && (
+                <p className="panel-subtitle">
+                  {data.info.uvr_device}
+                  {data.info.uvr_device.includes("CPU only") &&
+                    (data.info.uvr_device.includes("+cu128") ? (
+                      <>
+                        . CUDA is installed. Check that this server can see the NVIDIA GPU and its
+                        driver.
+                      </>
+                    ) : (
+                      <>
+                        . For NVIDIA CUDA, run <code>python karaoke.py install --uvr-gpu</code> on
+                        the server and restart.
+                      </>
+                    ))}
+                </p>
+              )}
               <div className="device-presets" role="group" aria-label="Quick device presets">
                 {DEVICE_PRESETS.filter((p) => engine === "native" || p.id !== "cuda:0").map(
                   (preset) => (

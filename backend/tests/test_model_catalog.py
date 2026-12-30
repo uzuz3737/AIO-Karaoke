@@ -35,3 +35,22 @@ def test_model_api_rejects_external_or_unknown(monkeypatch):
         with pytest.raises(HTTPException) as exc:
             install_model(key)
         assert exc.value.status_code == expected
+
+
+def test_managed_catalog_uses_cuda_interpreter(tmp_path, monkeypatch):
+    from app.services import uvr
+
+    monkeypatch.setattr(uvr, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(catalog, "FOLDER", tmp_path / "models/uvr6")
+    for name in ("UVR_PYTHON", "UVR_CLI", "UVR_MODELS_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    cpu, cuda = uvr.managed_interpreters()
+    for python in (cpu, cuda):
+        python.parent.mkdir(parents=True)
+        python.touch()
+
+    assert uvr.command()[0] == str(cpu)
+    (cuda.parents[1] / ".ready").touch()
+    assert uvr.command()[0] == str(cuda)
+    assert uvr.command()[1].endswith("uvr_cli.py")
+    assert catalog.managed()

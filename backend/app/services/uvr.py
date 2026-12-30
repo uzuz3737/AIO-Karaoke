@@ -2,28 +2,59 @@
 
 import asyncio
 import os
+from functools import lru_cache
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
 from .errors import CancellationRequested, SeparationError
 from .storage import ROOT_DIR
 
 
+def managed_interpreters() -> tuple[Path, Path]:
+    folder = ROOT_DIR / "engines/uvr6"
+    executable = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    return folder / ".venv" / executable, folder / ".venv-cuda" / executable
+
+
 def command() -> list[str]:
+    cpu, cuda = managed_interpreters()
+    wrapper = str(ROOT_DIR / "scripts/uvr_cli.py")
     if interpreter := os.environ.get("UVR_PYTHON"):
-        if Path(interpreter).is_relative_to(ROOT_DIR / "engines/uvr6/.venv"):
-            return [interpreter, str(ROOT_DIR / "scripts/uvr_cli.py")]
+        if Path(interpreter) in (cpu, cuda):
+            return [interpreter, wrapper]
         return [interpreter, "-m", "uvr6.cli"]
     if binary := os.environ.get("UVR_CLI"):
         return [binary]
     bundled = ROOT_DIR / "engines/uvr6" / ("UVR_CLI.exe" if os.name == "nt" else "UVR_CLI")
     if bundled.is_file():
         return [str(bundled)]
-    python = ROOT_DIR / "engines/uvr6/.venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    if python.is_file():
-        return [str(python), str(ROOT_DIR / "scripts/uvr_cli.py")]
+    if cuda.is_file() and (cuda.parents[1] / ".ready").is_file():
+        return [str(cuda), wrapper]
+    if cpu.is_file():
+        return [str(cpu), wrapper]
     return [shutil.which("UVR_CLI") or "UVR_CLI"]
+
+
+def device_info() -> str:
+    cli = command()
+    if not shutil.which(cli[0]):
+        return "UVR 6 missing"
+    # This is UVR's startup-time device detection, not a measurement of an active job.
+    # Use the lightweight module entry point for the managed environment.
+    if Path(cli[0]) in managed_interpreters():
+        cli = [cli[0], "-m", "uvr6.cli"]
+    return _device_info(tuple(cli))
+
+
+@lru_cache(maxsize=4)
+def _device_info(cli: tuple[str, ...]) -> str:
+    try:
+        output = subprocess.check_output([*cli, "devices"], timeout=15, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return "Device probe unavailable"
+    return next(iter(output.decode(errors="replace").splitlines()), "Device probe unavailable")
 
 
 class UVR:
