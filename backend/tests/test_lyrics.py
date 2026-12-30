@@ -238,11 +238,11 @@ def test_caption_language_can_replace_a_saved_track(monkeypatch):
 
 
 def test_thai_alignment_retains_original_lines_and_marks_missing_words():
-    from app.services.lyric_alignment import thai_track
+    from app.services.lyric_alignment import aligned_track
 
-    track = thai_track("ฟังเพลง!\nคืนนี้\nเดินทางใหม่", {
+    track = aligned_track("ฟังเพลง!\nคืนนี้\nเดินทางใหม่", {
         "tiers": {"words": {"entries": [[0.1, 0.4, "ฟัง"], [0.4, 0.8, "เพลง"], [1.0, 2.0, "คืนนี้"]]}},
-    })
+    }, "th", "thai_mfa")
     assert [(cue.start_ms, cue.end_ms, cue.text) for cue in track.cues] == [
         (100, 800, "ฟังเพลง!"), (1000, 2000, "คืนนี้"),
     ]
@@ -280,3 +280,44 @@ def test_lyrics_engine_options_and_cloud_upload_opt_in(monkeypatch):
         assert wait_for_job(client, job["id"])["status"] == "completed"
         assert provider.call_args.args[:3] == (stem, "Fixture", None)
         assert client.get(f"/api/recordings/{recording_id}/lyrics").json()["provider"] == "audioshake"
+
+def test_alignment_model_picker_queues_the_exact_preset(monkeypatch):
+    from app.models import ProcessingJob
+    from app.services.lyric_alignment import aligned_track
+
+    monkeypatch.setattr(lyrics_api, "mfa_command", lambda: ["fixture"])
+    with TestClient(app) as client:
+        response = client.get("/api/recordings/lyrics/options")
+        available = {item["id"]: item for item in response.json()["mfa_models"]}
+        assert available["english_uk_mfa"]["language"] == "en"
+        assert available["thai_mfa"]["language"] == "th"
+        rec = client.post("/api/recordings", json={
+            "title": "Model picker fixture", "source_url": "https://youtu.be/modelpick01",
+        }).json()
+        recording_id = rec["id"]
+        stem = ensure_recording_dirs(recording_id) / "vocals/fixture.wav"
+        make_wav(stem)
+        with SessionLocal() as db:
+            db.get(Recording, recording_id).vocals_path = str(stem)
+            db.commit()
+        route = f"/api/recordings/{recording_id}/lyrics"
+        params = {"engine": "mfa", "text": "A sample line"}
+        assert client.post(route + "/transcribe", json=params).status_code == 422
+        assert client.post(route + "/transcribe", json={
+            **params, "alignment_model": "unlisted_model",
+        }).status_code == 422
+        runner = AsyncMock(return_value=aligned_track(params["text"], {
+            "tiers": {"words": {"entries": [[0.0, 0.1, "A"], [0.1, 0.2, "sample"], [0.2, 0.3, "line"]]}},
+        }, "en", "english_uk_mfa"))
+        monkeypatch.setattr(app.state.job_manager.pipeline.transcriber, "run", runner)
+        job = client.post(route + "/transcribe", json={
+            **params, "alignment_model": "english_uk_mfa",
+        })
+        assert job.status_code == 202, job.text
+        job_id = job.json()["id"]
+        assert wait_for_job(client, job_id)["status"] == "completed"
+        assert runner.call_args.args[1] == "en"
+        assert runner.call_args.kwargs["alignment_model"] == "english_uk_mfa"
+        assert client.get(route).json()["alignment_model"] == "english_uk_mfa"
+        with SessionLocal() as db:
+            assert db.get(ProcessingJob, job_id).alignment_model == "english_uk_mfa"

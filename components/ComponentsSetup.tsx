@@ -56,7 +56,7 @@ const items = {
     icon: Captions,
   },
   qwen: { title: "Qwen3 singing transcription", detail: "Local 1.7B model. Downloads weights on first use.", icon: Captions },
-  mfa: { title: "Thai lyric alignment", detail: "Time existing Thai lyric lines with Montreal Forced Aligner.", icon: Captions },
+  mfa: { title: "Local lyric alignment", detail: "Time lyrics with a language model you choose.", icon: Captions },
 };
 
 const steps: Record<string, string> = {
@@ -69,7 +69,6 @@ const steps: Record<string, string> = {
   asr: "Installing transcription dependencies",
   qwen: "Installing Qwen transcription dependencies",
   aligner: "Installing Montreal Forced Aligner",
-  alignment_model: "Downloading Thai acoustic model and dictionary",
   python_packages: "Installing Python packages",
   check: "Checking installation",
   finalize: "Finishing installation",

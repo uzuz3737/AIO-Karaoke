@@ -8,6 +8,7 @@ export type LyricsTrack = {
   cues: Cue[];
   unmatched_lines?: string[];
   attribution?: string | null;
+  alignment_model?: string | null;
 };
 
 export function subtitleAt(track: LyricsTrack | null, playbackSeconds: number): string {

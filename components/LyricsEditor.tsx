@@ -5,7 +5,15 @@ import type { ProcessingJob, Recording } from "../types";
 import Modal from "./Modal";
 
 type Tab = "import" | "align" | "transcribe";
-type LyricsOptions = { whisper: boolean; qwen: boolean; mfa: boolean; audioshake: boolean; musixmatch: boolean };
+type AlignmentModel = { id: string; label: string; language: string; installed: boolean };
+type LyricsOptions = {
+  whisper: boolean;
+  qwen: boolean;
+  mfa: boolean;
+  audioshake: boolean;
+  musixmatch: boolean;
+  mfa_models: AlignmentModel[];
+};
 type LyricsEngine = "whisper" | "whisper-large" | "qwen" | "mfa" | "audioshake";
 type LicensedMatch = { title: string; artist: string; text: string; attribution: string | null };
 type YouTubeTrack = { id: string; language: string; automatic: boolean; name: string | null };
@@ -17,7 +25,7 @@ const sourceLabels: Record<LyricsTrack["provider"], string> = {
   youtube: "YouTube captions",
   "youtube-auto": "YouTube auto-captions",
   qwen: "Qwen transcription draft",
-  mfa: "Thai forced alignment",
+  mfa: "Local forced alignment",
   audioshake: "AudioShake",
 };
 
@@ -40,6 +48,7 @@ export default function LyricsEditor({
   const [language, setLanguage] = useState("");
   const [options, setOptions] = useState<LyricsOptions | null>(null);
   const [transcriber, setTranscriber] = useState<LyricsEngine>("whisper");
+  const [alignmentModel, setAlignmentModel] = useState("");
   const [aligner, setAligner] = useState<LyricsEngine>("mfa");
   const [reference, setReference] = useState("");
   const [licensed, setLicensed] = useState<LicensedMatch | null>(null);
@@ -134,6 +143,9 @@ export default function LyricsEditor({
   }
 
   const engine = tab === "align" ? aligner : transcriber;
+  const models = options?.mfa_models ?? [];
+  const savedModel = models.find((item) => item.id === track?.alignment_model);
+  const selectedModel = models.find((item) => item.id === alignmentModel) ?? savedModel;
   const enabled = options?.[engine === "whisper-large" ? "whisper" : engine];
   async function queueLyrics() {
     const job = await requestJson<ProcessingJob>(
@@ -142,7 +154,8 @@ export default function LyricsEditor({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           engine, replace, allow_cloud: engine === "audioshake",
-          language: engine === "mfa" ? "th" : language.trim().toLowerCase() || null,
+          language: engine === "mfa" ? selectedModel?.language : language.trim().toLowerCase() || null,
+          alignment_model: engine === "mfa" ? selectedModel?.id : null,
           text: tab === "align" ? reference.trim() : null,
           attribution: tab === "align" ? attribution || null : null,
         }),
@@ -159,7 +172,7 @@ export default function LyricsEditor({
         <section className="lyrics-saved">
           <p>
             {track.cues.length} cues · {sourceLabels[track.provider]}
-            {track.language && ` (${track.language})`}
+            {savedModel ? ` · ${savedModel.label}` : track.language && ` (${track.language})`}
             {track.attribution && <small> · {track.attribution}</small>}
           </p>
           {!!track.unmatched_lines?.length && (
@@ -335,7 +348,7 @@ export default function LyricsEditor({
             {tab === "align" ? (
               <select className="text-input" value={aligner}
                 onChange={(event) => setAligner(event.target.value as LyricsEngine)}>
-                <option value="mfa">Thai lyric alignment (local)</option>
+                <option value="mfa">Local lyric alignment</option>
                 <option value="audioshake">AudioShake (cloud)</option>
               </select>
             ) : (
@@ -382,6 +395,25 @@ export default function LyricsEditor({
               </label>
             </>
           )}
+          {engine === "mfa" && (
+            <>
+              <label className="field-group">
+                Alignment model
+                <select className="text-input" value={selectedModel?.id ?? ""}
+                  onChange={(event) => setAlignmentModel(event.target.value)}>
+                  <option value="" disabled>Choose a language or accent</option>
+                  {models.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.label}{model.installed ? " · Downloaded" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selectedModel && !selectedModel.installed && (
+                <small>This model will download on first use and stay on the server.</small>
+              )}
+            </>
+          )}
           {engine !== "mfa" && (
             <label className="field-group">
               Language code (optional)
@@ -407,7 +439,7 @@ export default function LyricsEditor({
           )}
           <button className="btn btn-primary"
             disabled={busy || !enabled || !recording.vocals_path || (!!track && !replace) ||
-              (tab === "align" && !reference.trim())}>
+              (tab === "align" && !reference.trim()) || (engine === "mfa" && !selectedModel)}>
             {engine === "audioshake" ? "Send to AudioShake" : tab === "align" ? "Align lyrics" : "Queue transcription"}
           </button>
         </form>

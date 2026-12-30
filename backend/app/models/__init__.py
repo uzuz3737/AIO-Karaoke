@@ -82,6 +82,7 @@ class ProcessingJob(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     kind: Mapped[str] = mapped_column(String(24), default="separation")
     asr_language: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    alignment_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
     lyrics_engine: Mapped[str | None] = mapped_column(String(24), nullable=True)
     lyrics_attribution: Mapped[str | None] = mapped_column(Text, nullable=True)
     lyric_reference: Mapped[str | None] = mapped_column(Text, nullable=True)

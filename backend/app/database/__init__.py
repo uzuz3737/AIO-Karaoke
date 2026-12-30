@@ -50,6 +50,7 @@ def initialize_database() -> None:
             "cancel_requested": "BOOLEAN DEFAULT 0",
             "kind": "VARCHAR(24) NOT NULL DEFAULT 'separation'",
             "asr_language": "VARCHAR(8)",
+            "alignment_model": "VARCHAR(64)",
             "lyrics_engine": "VARCHAR(24)",
             "lyrics_attribution": "TEXT",
             "lyric_reference": "TEXT",

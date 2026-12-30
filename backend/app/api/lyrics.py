@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import ProcessingJob, Recording
 from ..schemas import JobRead
+from ..services.alignment_models import PRESETS, model_options
 from ..services.asr import asr_interpreter, mfa_command, qwen_interpreter
 from ..services.errors import PipelineError, YouTubeError
 from ..services.lyric_alignment import MAX_REFERENCE
@@ -44,6 +45,7 @@ class TranscribeRequest(BaseModel):
     replace: bool = False
     engine: Literal["whisper", "whisper-large", "qwen", "mfa", "audioshake"] = "whisper"
     text: str | None = Field(default=None, max_length=MAX_REFERENCE)
+    alignment_model: str | None = Field(default=None, max_length=64)
     allow_cloud: bool = False
     attribution: str | None = Field(default=None, max_length=500)
 
@@ -185,6 +187,7 @@ def lyrics_options():
         "whisper": bool(asr_interpreter()), "qwen": bool(qwen_interpreter()), "mfa": bool(mfa_command()),
         "audioshake": bool(os.getenv("KARAOKE_AUDIOSHAKE_API_KEY")),
         "musixmatch": bool(os.getenv("KARAOKE_MUSIXMATCH_API_KEY")),
+        "mfa_models": model_options(),
     }
 
 
@@ -223,11 +226,18 @@ async def queue_transcription(
     engine = payload.engine
     if text and any(len(line) > 2000 for line in text.splitlines()):
         raise HTTPException(422, "Keep each lyric line below 2,000 characters.")
+    model = payload.alignment_model
+    language = payload.language
     if engine == "mfa":
-        if not text or payload.language not in (None, "th"):
-            raise HTTPException(422, "Thai lyric alignment requires the Thai lyrics.")
+        if not text:
+            raise HTTPException(422, "Provide the lyrics to align.")
+        if model is None and language == "th":
+            model = "thai_mfa"
+        if model not in PRESETS:
+            raise HTTPException(422, "Choose an available local alignment model.")
+        language = PRESETS[model].language
         if not mfa_command():
-            raise HTTPException(503, "Install Thai lyric alignment in Settings → Components.")
+            raise HTTPException(503, "Install local lyric alignment in Settings → Components.")
     elif engine == "audioshake":
         if not payload.allow_cloud:
             raise HTTPException(422, "Confirm sending the vocal stem and any supplied lyrics to AudioShake.")
@@ -241,7 +251,8 @@ async def queue_transcription(
         if not (qwen_interpreter() if engine == "qwen" else asr_interpreter()):
             raise HTTPException(503, "Install the transcription engine in Settings → Components.")
     job = ProcessingJob(
-        recording_id=recording_id, kind="transcription", asr_language=payload.language,
+        recording_id=recording_id, kind="transcription", asr_language=language,
+        alignment_model=model if engine == "mfa" else None,
         replace_lyrics=payload.replace, lyrics_engine=engine, lyric_reference=text, lyrics_attribution=payload.attribution if text else None,
     )
     db.add(job)

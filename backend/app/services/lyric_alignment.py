@@ -11,12 +11,12 @@ MAX_REFERENCE = 20_000
 
 def _normalized(text):
     return "".join(
-        char for char in unicodedata.normalize("NFC", text.casefold())
+        char for char in unicodedata.normalize("NFKC", text.casefold())
         if unicodedata.category(char)[0] in "LMN"
     )
 
 
-def thai_track(text, alignment):
+def aligned_track(text, alignment, language, model):
     tiers = alignment.get("tiers", {})
     if isinstance(tiers, dict):
         intervals = tiers.get("words", {}).get("entries", [])
@@ -45,5 +45,5 @@ def thai_track(text, alignment):
         else:
             cues.append(Cue(start_ms=times[0][0], end_ms=times[-1][1], text=line))
     if not cues:
-        raise PipelineError("The Thai aligner could not match any lyric lines. Check the recording and lyric text.")
-    return LyricsTrack(provider="mfa", language="th", cues=cues, unmatched_lines=unmatched)
+        raise PipelineError("The local aligner could not match any lyric lines. Check the recording and lyric text.")
+    return LyricsTrack(provider="mfa", language=language, cues=cues, unmatched_lines=unmatched, alignment_model=model)

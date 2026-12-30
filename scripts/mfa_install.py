@@ -1,5 +1,6 @@
-"""Install the optional Thai alignment environment under the project directory."""
+"""Install the optional lyric alignment environment under the project directory."""
 
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -21,22 +22,28 @@ _BUILDS = {
 def install(root: Path):
     platform = local_tools.target()
     if platform not in _BUILDS:
-        raise ValueError("Thai alignment has no managed installer for this platform.")
+        raise ValueError("Local lyric alignment has no managed installer for this platform.")
     folder = root / "engines/mfa"
     folder.mkdir(parents=True, exist_ok=True)
     marker = folder / ".ready"
     tool = folder / ("micromamba.exe" if os.name == "nt" else "micromamba")
-    if marker.is_file() and tool.is_file():
+    prefix = folder / "environment"
+    if marker.is_file() and tool.is_file() and (prefix / "conda-meta/history").is_file():
         return
+    marker.unlink(missing_ok=True)
 
     artifact, digest = _BUILDS[platform]
-    url = f"https://github.com/mamba-org/micromamba-releases/releases/download/{_RELEASE}/micromamba-{artifact}"
-    with tempfile.TemporaryDirectory(dir=folder) as work:
-        binary = local_tools.fetch({"url": url, "sha256": digest}, Path(work))
-        binary.chmod(0o755)
-        binary.replace(tool)
+    ready_binary = False
+    if tool.is_file():
+        with tool.open("rb") as stream:
+            ready_binary = hashlib.file_digest(stream, "sha256").hexdigest() == digest
+    if not ready_binary:
+        url = f"https://github.com/mamba-org/micromamba-releases/releases/download/{_RELEASE}/micromamba-{artifact}"
+        with tempfile.TemporaryDirectory(dir=folder) as work:
+            binary = local_tools.fetch({"url": url, "sha256": digest}, Path(work))
+            binary.chmod(0o755)
+            binary.replace(tool)
 
-    prefix = folder / "environment"
     mamba = [str(tool), "--root-prefix", str(root / "runtime/cache/mamba")]
     env = {**os.environ, "MFA_ROOT_DIR": str(root / "models/mfa"), "HF_HUB_DISABLE_TELEMETRY": "1"}
     if bundle := os.getenv("SSL_CERT_FILE") or os.getenv("REQUESTS_CA_BUNDLE"):
@@ -46,9 +53,4 @@ def install(root: Path):
         *mamba, "create", "--yes", "--prefix", str(prefix), "--override-channels",
         "--channel", "conda-forge", "montreal-forced-aligner=3.3.*", "kaldi=*=cpu*", "pythainlp",
     ], check=True, env=env)
-    report("alignment_model")
-    for kind in ("acoustic", "dictionary"):
-        subprocess.run([
-            *mamba, "run", "--prefix", str(prefix), "mfa", "model", "download", kind, "thai_mfa",
-        ], check=True, env=env)
     marker.touch()

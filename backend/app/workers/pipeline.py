@@ -268,9 +268,10 @@ class RecordingPipeline:
                     stage = "aligning_lyrics" if engine == "mfa" else "transcribing_lyrics"
                     track = await self.transcriber.run(
                         source, job.asr_language,
-                        lambda value: update(job.id, current_stage=stage, progress=value),
+                        lambda value, step=stage: update(job.id, current_stage=step, progress=value),
                         should_cancel,
                         **({"engine": engine, "text": reference} if engine != "whisper" else {}),
+                        **({"alignment_model": job.alignment_model} if engine == "mfa" else {}),
                     )
                 self._check_cancel(should_cancel)
                 with SessionLocal() as db:
@@ -280,7 +281,7 @@ class RecordingPipeline:
                     if not job.replace_lyrics and track_rows(db, recording.id):
                         raise PipelineError("Saved lyrics changed. Confirm replacement from the Lyrics dialog.")
                     track.attribution = job.lyrics_attribution
-                    save_track(db, current, track, model=ASR_NAME if engine == "whisper" else engine)
+                    save_track(db, current, track, model=ASR_NAME if engine == "whisper" else track.alignment_model or engine)
                 update(job.id, status="completed", current_stage="completed", progress=100)
             finally:
                 if local:

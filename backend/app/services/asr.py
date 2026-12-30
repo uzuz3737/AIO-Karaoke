@@ -7,8 +7,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .alignment_models import PRESETS, ensure_model
 from .errors import CancellationRequested, PipelineError
-from .lyric_alignment import thai_track
+from .lyric_alignment import aligned_track
 from .lyrics import LyricsTrack
 from .storage import ROOT_DIR
 
@@ -69,11 +70,14 @@ class Transcriber:
         except ProcessLookupError:
             pass
 
-    async def run(self, source: Path, language, progress, should_cancel, *, engine="whisper", text=None) -> LyricsTrack:
+    async def run(
+        self, source: Path, language, progress, should_cancel, *, engine="whisper", text=None,
+        alignment_model=None,
+    ) -> LyricsTrack:
         aligner = mfa_command() if engine == "mfa" else None
         python = qwen_interpreter() if engine == "qwen" else asr_interpreter()
         if engine == "mfa" and not aligner:
-            raise PipelineError("Install Thai lyric alignment in Settings → Components.")
+            raise PipelineError("Install local lyric alignment in Settings → Components.")
         if not python and not aligner:
             raise PipelineError("Install the transcription engine in Settings → Components.")
         cache = Path(os.getenv("KARAOKE_ASR_MODELS_DIR", ROOT_DIR / "models/asr")).resolve()
@@ -86,10 +90,19 @@ class Transcriber:
             env.pop("KARAOKE_AUDIOSHAKE_API_KEY", None)
             env.pop("KARAOKE_MUSIXMATCH_API_KEY", None)
             if aligner:
+                key = alignment_model or "thai_mfa"
+                if key not in PRESETS:
+                    raise PipelineError("The selected local alignment model is unavailable.")
+                language = PRESETS[key].language
+                progress(3, "preparing_alignment_model")
+                acoustic, dictionary = await ensure_model(key, ROOT_DIR / "models/mfa", should_cancel)
+                if should_cancel():
+                    raise CancellationRequested("Alignment cancelled")
+                progress(8, "aligning_lyrics")
                 transcript = Path(folder) / "lyrics.lab"
                 transcript.write_text(text, encoding="utf-8")
                 args = [*aligner, str(ROOT_DIR / "backend/app/workers/mfa_runner.py"),
-                        str(source), str(transcript), str(output)]
+                        str(source), str(transcript), str(output), language, str(acoustic), str(dictionary)]
             else:
                 worker = "qwen_runner.py" if engine == "qwen" else "asr_runner.py"
                 args = [python, str(ROOT_DIR / "backend/app/workers" / worker),
@@ -119,7 +132,7 @@ class Transcriber:
                         raise PipelineError(f"ASR failed. {error[-1] if error else 'Check the model cache and ASR installation.'}")
                     data = json.loads(output.read_text(encoding="utf-8"))
                     if aligner:
-                        return thai_track(text, data)
+                        return aligned_track(text, data, language, key)
                     if not data.get("cues"):
                         raise PipelineError("No intelligible lyrics were detected in the vocal stem.")
                     return LyricsTrack(provider="qwen" if engine == "qwen" else "faster-whisper", **data)

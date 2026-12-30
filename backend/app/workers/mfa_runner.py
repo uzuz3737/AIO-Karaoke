@@ -1,23 +1,72 @@
-"""Tokenize Thai before passing a single vocal stem to Montreal Forced Aligner."""
+"""Prepare a vocal stem and lyric transcript for the selected local MFA model."""
 
+from itertools import groupby
 from pathlib import Path
 import subprocess
 import sys
+import unicodedata
 
-from pythainlp.tokenize import word_tokenize
+
+def dictionary_tokens(word, vocabulary, max_length):
+    """Prefer segmentation with the fewest out-of-dictionary characters."""
+    size = len(word)
+    best = [(0, 0)] * (size + 1)
+    ends = [size] * size
+    for start in range(size - 1, -1, -1):
+        missing, count = best[start + 1]
+        best[start] = (missing + 1, count + 1)
+        ends[start] = start + 1
+        for end in range(min(size, start + max_length), start, -1):
+            if word[start:end] not in vocabulary:
+                continue
+            missing, count = best[end]
+            candidate = (missing, count + 1)
+            if candidate < best[start]:
+                best[start], ends[start] = candidate, end
+    start = 0
+    while start < size:
+        end = ends[start]
+        segment = word[start:end]
+        yield vocabulary.get(segment, segment)
+        start = end
 
 
-def main(source, transcript, output):
+def tokenize(text, language, dictionary):
+    if language == "th":
+        from pythainlp.tokenize import word_tokenize
+
+        return " ".join(word_tokenize(text, keep_whitespace=False))
+    if language not in {"ja", "zh"}:
+        return text
+
+    # The Japanese and Mandarin dictionaries include words in the original
+    # scripts, so their own vocabulary can segment unspaced lyric lines.
+    vocabulary = {}
+    with Path(dictionary).open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            entry = line.split(maxsplit=1)
+            if entry:
+                vocabulary.setdefault(unicodedata.normalize("NFKC", entry[0]).casefold(), entry[0])
+    max_length = min(max(map(len, vocabulary), default=1), 48)
+    text = unicodedata.normalize("NFKC", text).casefold()
+    tokens = []
+    for is_word, group in groupby(text, lambda char: unicodedata.category(char)[0] in "LMN"):
+        if is_word:
+            tokens.extend(dictionary_tokens("".join(group), vocabulary, max_length))
+    return " ".join(tokens)
+
+
+def main(source, transcript, output, language, acoustic, dictionary):
     path = Path(transcript)
-    words = word_tokenize(path.read_text(encoding="utf-8"), keep_whitespace=False)
-    path.write_text(" ".join(words), encoding="utf-8")
+    words = tokenize(path.read_text(encoding="utf-8"), language, dictionary)
+    path.write_text(words, encoding="utf-8")
     vocal = path.with_name("vocals-16k.wav")
     subprocess.run([
         "ffmpeg", "-nostdin", "-loglevel", "error", "-i", source,
         "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(vocal),
     ], check=True)
     subprocess.run([
-        "mfa", "align_one", str(vocal), str(path), "thai_mfa", "thai_mfa", output,
+        "mfa", "align_one", str(vocal), str(path), dictionary, acoustic, output,
         "--output_format", "json", "--no_tokenization",
     ], check=True)
 

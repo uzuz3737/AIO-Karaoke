@@ -41,6 +41,7 @@ class LyricsTrack(BaseModel):
     offset_ms: int = Field(default=0, ge=-MAX_OFFSET, le=MAX_OFFSET)
     cues: list[Cue] = Field(min_length=1, max_length=MAX_CUES)
     attribution: str | None = None
+    alignment_model: str | None = None
     unmatched_lines: list[str] = Field(default_factory=list)
 
 
