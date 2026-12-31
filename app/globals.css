@@ -2627,13 +2627,33 @@ details {
   overflow-wrap: anywhere;
 }
 
-.stage-caption span {
+.stage-caption-line {
   background: #090a0bd9;
   border-radius: 0.25em;
   padding: 0.16em 0.45em;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
   text-shadow: 0 1px 2px #000;
+}
+
+.karaoke-word[data-sung="true"] {
+  color: #63baff;
+}
+
+.karaoke-word[data-current="true"] {
+  background-image: linear-gradient(
+    var(--karaoke-direction, to right),
+    #63baff var(--karaoke-fill),
+    #f8fafc var(--karaoke-fill)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+}
+
+.karaoke-word:dir(rtl) {
+  --karaoke-direction: to left;
 }
 
 .studio-player:fullscreen .stage-caption,

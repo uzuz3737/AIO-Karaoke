@@ -23,16 +23,50 @@ Provider = Literal["import", "lrclib", "faster-whisper", "youtube", "youtube-aut
 PROVIDERS = get_args(Provider)
 
 
+class WordTiming(BaseModel):
+    start_ms: int = Field(ge=0, lt=MAX_TIME)
+    end_ms: int = Field(gt=0, le=MAX_TIME)
+    start_char: int = Field(ge=0, lt=2000)
+    end_char: int = Field(gt=0, le=2000)
+
+
 class Cue(BaseModel):
     start_ms: int = Field(ge=0, lt=MAX_TIME)
     end_ms: int = Field(gt=0, le=MAX_TIME)
     text: str = Field(min_length=1, max_length=2000)
+    words: list[WordTiming] = Field(default_factory=list, max_length=2000)
 
     @model_validator(mode="after")
     def positive_duration(self):
         if self.end_ms <= self.start_ms:
             raise ValueError("Subtitle end must be after its start.")
+        previous_char = 0
+        previous_time = self.start_ms
+        for word in self.words:
+            if not (
+                previous_char <= word.start_char < word.end_char <= len(self.text)
+                and previous_time <= word.start_ms < word.end_ms <= self.end_ms
+            ):
+                raise ValueError("Word timing must follow the text order and stay within the cue.")
+            previous_char, previous_time = word.end_char, word.start_ms
         return self
+
+    def shifted(self, offset_ms: int, *, limit_ms: int = MAX_TIME):
+        start = max(0, self.start_ms + offset_ms)
+        end = min(limit_ms, self.end_ms + offset_ms)
+        if end <= start:
+            return None
+        return Cue(
+            start_ms=start, end_ms=end, text=self.text,
+            words=[
+                WordTiming(
+                    start_ms=max(start, word.start_ms + offset_ms),
+                    end_ms=min(end, word.end_ms + offset_ms),
+                    start_char=word.start_char, end_char=word.end_char,
+                )
+                for word in self.words if word.end_ms + offset_ms > start and word.start_ms + offset_ms < end
+            ],
+        )
 
 
 class LyricsTrack(BaseModel):
@@ -162,6 +196,17 @@ def read_track(db: Session, recording_id: int) -> LyricsTrack | None:
         lyrics, alignment = rows
         return LyricsTrack(provider=lyrics.provider, **alignment.alignment_data)
     return None
+
+
+def keep_word_timings(cues: list[Cue], previous: LyricsTrack) -> None:
+    # The timed-text editor includes the track's saved offset in its timestamps.
+    existing = {}
+    for cue in previous.cues:
+        if cue.words and (shifted := cue.shifted(previous.offset_ms)):
+            existing[(shifted.start_ms, shifted.end_ms, shifted.text)] = shifted.words
+    for cue in cues:
+        if not cue.words:
+            cue.words = existing.get((cue.start_ms, cue.end_ms, cue.text), [])
 
 
 def save_track(db: Session, recording: Recording, track: LyricsTrack, model: str = "") -> None:

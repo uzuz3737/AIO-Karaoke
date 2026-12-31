@@ -15,7 +15,7 @@ from ..services.asr import asr_interpreter, mfa_command, qwen_interpreter
 from ..services.errors import PipelineError, YouTubeError
 from ..services.lyrics_providers import licensed_lyrics
 from ..services.lyrics import (
-    MAX_OFFSET, MAX_REFERENCE, MAX_TEXT, LyricReference, LyricsMatch, LyricsTrack, parse_timed_text,
+    MAX_OFFSET, MAX_REFERENCE, MAX_TEXT, LyricReference, LyricsMatch, LyricsTrack, keep_word_timings, parse_timed_text,
     read_track, save_track, search_lyric_references, search_lyrics, to_webvtt, track_rows,
 )
 from ..services.youtube_captions import fetch_youtube_captions, list_youtube_captions
@@ -90,6 +90,8 @@ async def put_lyrics(recording_id: int, payload: TimedText, db: Session = Depend
         if isinstance(exc, ValidationError):
             raise HTTPException(422, "A subtitle cue has invalid time, duration or text.") from exc
         raise HTTPException(422, str(exc)) from exc
+    if previous := read_track(db, recording_id):
+        keep_word_timings(track.cues, previous)
     save_track(db, recording, track)
     return track
 

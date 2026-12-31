@@ -1,15 +1,92 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Captions, Expand, Minimize, SkipBack, SkipForward } from "lucide-react";
 import type { Recording } from "../types";
+import { cueIndexAt, wordFill, wordIndexAt, type Cue, type LyricsTrack } from "../lib/lyrics";
 import { MicIcon, PauseIcon, PlayIcon } from "./Icons";
+import KaraokeWords from "./KaraokeWords";
 
-export function StageCaption({ text }: { text: string }) {
-  return text ? (
+type CaptionFrame = {
+  track: LyricsTrack;
+  cue?: Cue;
+  wordIndex: number;
+  singing: boolean;
+  fill: string;
+};
+
+export const StageCaption = memo(function StageCaption({
+  track,
+  sourceClock,
+  clockKey,
+  displayWindow,
+}: {
+  track: LyricsTrack | null;
+  sourceClock: () => HTMLAudioElement | null | undefined;
+  clockKey: number;
+  displayWindow?: Window;
+}) {
+  const [frame, setFrame] = useState<CaptionFrame | null>(null);
+  const captionLine = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const clock = sourceClock();
+    if (!clock || !track) return;
+    const view = displayWindow ?? window;
+    const precise = track.cues.some((cue) => cue.words?.length);
+    let previous: CaptionFrame | undefined;
+    let tick: number | undefined;
+
+    function sample() {
+      if (!clock || !track) return;
+      const time = clock.currentTime * 1000 - track.offset_ms;
+      const cue = track.cues[cueIndexAt(track.cues, time)];
+      const wordIndex = wordIndexAt(cue, time);
+      const word = cue?.words?.[wordIndex];
+      const singing = !!word && time < word.end_ms;
+      const fill = wordFill(word, time);
+      if (singing || previous?.singing) captionLine.current?.style.setProperty("--karaoke-fill", fill);
+      if (previous?.cue === cue && previous?.wordIndex === wordIndex && previous.singing === singing)
+        return;
+      previous = { track, cue, wordIndex, singing, fill };
+      setFrame(previous);
+    }
+
+    function animate() {
+      tick = undefined;
+      refresh();
+    }
+
+    function refresh() {
+      sample();
+      if (precise && clock && !clock.paused && !clock.ended) {
+        tick ??= view.requestAnimationFrame(animate);
+      } else if (tick !== undefined) {
+        view.cancelAnimationFrame(tick);
+        tick = undefined;
+      }
+    }
+
+    const events = ["timeupdate", "seeking", "seeked", "playing", "pause", "ended", "loadedmetadata"];
+    events.forEach((event) => clock.addEventListener(event, refresh));
+    refresh();
+    return () => {
+      events.forEach((event) => clock.removeEventListener(event, refresh));
+      if (tick !== undefined) view.cancelAnimationFrame(tick);
+    };
+  }, [clockKey, displayWindow, sourceClock, track]);
+
+  return frame?.track === track && frame.cue ? (
     <div className="stage-caption">
-      <span>{text}</span>
+      <span
+        className="stage-caption-line"
+        dir="auto"
+        ref={captionLine}
+        style={{ "--karaoke-fill": frame.fill } as CSSProperties}
+      >
+        <KaraokeWords cue={frame.cue} wordIndex={frame.wordIndex} singing={frame.singing} />
+      </span>
     </div>
   ) : null;
-}
+});
 
 export function StageArtwork({ recording }: { recording: Recording }) {
   return (
@@ -136,7 +213,7 @@ type TvProps = {
   currentTitle: string;
   nextTitle: string;
   mixLabel: string;
-  caption: string;
+  lyrics: LyricsTrack | null;
   captionsEnabled: boolean;
   hasLyrics: boolean;
   previous?: () => void;
@@ -156,7 +233,7 @@ export function TvStage({
   currentTitle,
   nextTitle,
   mixLabel,
-  caption,
+  lyrics,
   captionsEnabled,
   hasLyrics,
   previous,
@@ -268,7 +345,7 @@ export function TvStage({
         onError={() => setShowVideo(false)}
       />
       {!showVideo && recording && <StageArtwork recording={recording} />}
-      <StageCaption text={caption} />
+      <StageCaption track={lyrics} sourceClock={sourceClock} clockKey={clockKey} displayWindow={win} />
       <div className="tv-overlay">
         <div className="song-copy">
           <strong>{currentTitle}</strong>

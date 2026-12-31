@@ -16,7 +16,7 @@ import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Playback } from "../hooks/usePlayback";
 import { api, requestJson } from "../lib/api";
-import { subtitleAt, type LyricsTrack } from "../lib/lyrics";
+import type { LyricsTrack } from "../lib/lyrics";
 import { formatAudioSpec, formatDuration } from "../lib/format";
 import type { AudioMode, Recording } from "../types";
 import { MaximizeIcon, PauseIcon, PlayIcon, VolumeIcon, VolumeMuteIcon } from "./Icons";
@@ -226,7 +226,7 @@ export default function KaraokePlayer({
   const duration = r?.duration ?? 0;
   const recordingId = r?.id;
   const hasLyrics = !!lyrics && lyrics.recordingId === recordingId;
-  const caption = captions && hasLyrics && !p.delay ? subtitleAt(lyrics.track, time) : "";
+  const stageLyrics = captions && hasLyrics && !p.delay ? lyrics.track : null;
   useEffect(() => {
     if (!recordingId) return;
     const controller = new AbortController();
@@ -359,7 +359,7 @@ export default function KaraokePlayer({
         clockKey={p.turn}
         offset={offset}
         shortcuts={{ toggle: p.toggle, switchMix, toggleCaptions }}
-        caption={caption}
+        lyrics={stageLyrics}
         captionsEnabled={captions}
         hasLyrics={hasLyrics}
         playing={p.playing}
@@ -425,7 +425,7 @@ export default function KaraokePlayer({
                 />
               ),
           )}
-          <StageCaption text={caption} />
+          {!compact && <StageCaption track={stageLyrics} sourceClock={sourceClock} clockKey={p.turn} />}
           <div className="stage-top-overlay">
             <span className="pill pill-stage">
               {p.delay ? "Starting in " + p.delay : modes[mode]}

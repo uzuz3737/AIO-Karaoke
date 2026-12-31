@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Captions, ChevronLeft, ChevronRight, Download, Minus, Pencil, Plus } from "lucide-react";
 import { api } from "../lib/api";
 import { formatDuration } from "../lib/format";
-import { cueIndexAt, type LyricsTrack } from "../lib/lyrics";
+import { cueIndexAt, wordFill, wordIndexAt, type LyricsTrack } from "../lib/lyrics";
 import type { Recording } from "../types";
+import KaraokeWords from "./KaraokeWords";
 
 const PAGE_SIZE = 5;
 const MAX_OFFSET = 30000;
@@ -49,6 +50,8 @@ export default function LyricsTiming({
   const pageStart = Math.floor(cursor / PAGE_SIZE) * PAGE_SIZE;
   const page = track.cues.slice(pageStart, pageStart + PAGE_SIZE);
   const displayCue = track.cues[activeIndex];
+  const wordIndex = wordIndexAt(displayCue, time - previewOffset);
+  const word = displayCue?.words?.[wordIndex];
 
   function seek(index: number) {
     const cue = track.cues[index];
@@ -92,7 +95,20 @@ export default function LyricsTiming({
       </div>
       <div className="lyrics-monitor">
         <Captions size={18} aria-hidden="true" />
-        <p>{displayCue?.text || "Select a cue to preview it here."}</p>
+        <p
+          dir="auto"
+          style={{ "--karaoke-fill": wordFill(word, time - previewOffset) } as CSSProperties}
+        >
+          {displayCue ? (
+            <KaraokeWords
+              cue={displayCue}
+              wordIndex={wordIndex}
+              singing={!!word && time - previewOffset < word.end_ms}
+            />
+          ) : (
+            "Select a cue to preview it here."
+          )}
+        </p>
       </div>
       {recording.normalized_path && (
         <audio

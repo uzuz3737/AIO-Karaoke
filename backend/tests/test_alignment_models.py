@@ -190,6 +190,9 @@ def test_mixed_alignment_uses_each_models_output_and_preserves_unmatched_lines(t
     assert [(cue.start_ms, cue.end_ms, cue.text) for cue in track.cues] == [
         (1000, 1600, thai), (3200, 3800, lines[1]), (7000, 7600, thai),
     ]
+    assert [(cue.words[0].start_ms, cue.words[0].end_ms) for cue in track.cues] == [
+        (1000, 1600), (3200, 3800), (7000, 7600),
+    ]
     assert track.language == "mul" and track.alignment_model == "auto"
     assert track.alignment_models_used == ["thai_mfa", "english_us_arpa"]
     assert track.unmatched_lines == [lines[2]]

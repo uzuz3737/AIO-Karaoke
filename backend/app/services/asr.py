@@ -11,7 +11,7 @@ from ..lyric_matching import lyric_lines
 from .alignment_models import AUTO_ALIGNMENT_MODEL, AUTO_PRESETS, PRESETS, ensure_model
 from .errors import CancellationRequested, PipelineError
 from .lyric_alignment import aligned_lines, aligned_track
-from .lyrics import MAX_CUES, Cue, LyricsTrack
+from .lyrics import MAX_CUES, LyricsTrack
 from .storage import ROOT_DIR
 
 ASR_NAME = "faster-whisper small"
@@ -194,10 +194,8 @@ class Transcriber:
                 first_error = first_error or exc
                 continue
             for line, cue in zip(indexes, aligned_lines(section_lines, data)):
-                if cue and cue.start_ms + start < end:
-                    cues[line] = Cue(
-                        text=cue.text, start_ms=cue.start_ms + start, end_ms=min(cue.end_ms + start, end),
-                    )
+                if cue and (shifted := cue.shifted(start, limit_ms=end)):
+                    cues[line] = shifted
                     used[key] = PRESETS[key].language
         if not cues:
             raise first_error or PipelineError("The selected models could not align any lyric lines to the detected sections.")

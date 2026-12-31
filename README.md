@@ -117,6 +117,7 @@ Preparing a YouTube recording checks for captions and keeps any subtitles alread
 - Set `KARAOKE_MUSIXMATCH_API_KEY` on the server to add Musixmatch as a source in **Fetch lyrics**. Use a Musixmatch plan that permits full text, storage and display in your app. Check the matched artist and song before using the lyric sheet.
 - Set `KARAOKE_AUDIOSHAKE_API_KEY` on the server to enable optional cloud alignment or transcription. **Send to AudioShake** uploads the prepared vocal stem and any supplied lyrics and can use paid credits. Cancelling in Karaoke stops local tracking. An already submitted task can continue on AudioShake.
 - **Preview & timing** lets you play the prepared audio or select a cue to jump to its timestamp. Shift the whole track in 100 ms steps or enter an exact **Timing offset**. Positive values display lyrics later. Select **Save timing** to apply the offset to Stage, fullscreen, TV, and WebVTT exports. Press **C** to toggle subtitles on Stage.
+- **Local lyric alignment** saves word timing for blue highlights on Stage, fullscreen, TV, and in the Lyrics preview. Re-align older tracks to add word timing. Lyrics with only line timestamps display one line at a time.
 
 ## Move a library
 

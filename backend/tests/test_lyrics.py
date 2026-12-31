@@ -246,7 +246,42 @@ def test_thai_alignment_retains_original_lines_and_marks_missing_words():
     assert [(cue.start_ms, cue.end_ms, cue.text) for cue in track.cues] == [
         (100, 800, "ฟังเพลง!"), (1000, 2000, "คืนนี้"),
     ]
+    cue = track.cues[0]
+    assert [
+        (word.start_ms, word.end_ms, cue.text[word.start_char:word.end_char]) for word in cue.words
+    ] == [(100, 400, "ฟัง"), (400, 800, "เพลง")]
     assert track.unmatched_lines == ["เดินทางใหม่"]
+
+
+def test_word_timing_survives_saving_unchanged_cues_with_an_offset():
+    from app.services.lyric_alignment import aligned_track
+    from app.services.lyrics import save_track
+
+    track = aligned_track("🎤 Cafe\u0301 & lights!", {
+        "tiers": {"words": {"entries": [[0.1, 0.4, "café"], [0.45, 0.8, "lights"]]}},
+    }, "en", "english_us_arpa")
+    with TestClient(app) as client:
+        recording = client.post("/api/recordings", json={
+            "title": "Word timing fixture", "source_url": "https://youtu.be/lyricsword1",
+        }).json()
+        recording_id = recording["id"]
+        with SessionLocal() as db:
+            save_track(db, db.get(Recording, recording_id), track)
+        route = f"/api/recordings/{recording_id}/lyrics"
+        assert client.patch(route, json={"offset_ms": -200}).status_code == 200
+        result = client.put(route, json={"text": (
+            "WEBVTT\n\n00:00:00.000 --> 00:00:00.600\n🎤 Cafe\u0301 &amp; lights!\n\n"
+            "00:00:01.000 --> 00:00:02.000\nAdded line"
+        )})
+        assert result.status_code == 200, result.text
+        first, second = result.json()["cues"]
+        assert first["text"] == "🎤 Cafe\u0301 & lights!"
+        assert first["words"] == [
+            {"start_ms": 0, "end_ms": 200, "start_char": 2, "end_char": 7},
+            {"start_ms": 250, "end_ms": 600, "start_char": 10, "end_char": 16},
+        ]
+        assert second["words"] == []
+        assert client.get(route).json()["cues"][0] == first
 
 
 def test_lyrics_engine_options_and_cloud_upload_opt_in(monkeypatch):

@@ -1,4 +1,5 @@
-export type Cue = { start_ms: number; end_ms: number; text: string };
+export type WordTiming = { start_ms: number; end_ms: number; start_char: number; end_char: number };
+export type Cue = { start_ms: number; end_ms: number; text: string; words?: WordTiming[] };
 
 export type LyricsTrack = {
   provider: "import" | "lrclib" | "faster-whisper" | "youtube" | "youtube-auto" | "qwen" | "mfa" | "audioshake";
@@ -26,10 +27,17 @@ export function cueIndexAt(cues: Cue[], time: number): number {
   return -1;
 }
 
-export function subtitleAt(track: LyricsTrack | null, playbackSeconds: number): string {
-  if (!track) return "";
-  const index = cueIndexAt(track.cues, playbackSeconds * 1000 - track.offset_ms);
-  return track.cues[index]?.text ?? "";
+export function wordIndexAt(cue: Cue | undefined, timeMs: number): number {
+  const words = cue?.words;
+  if (!words) return -1;
+  let index = words.length - 1;
+  while (index >= 0 && words[index].start_ms > timeMs) index--;
+  return index;
+}
+
+export function wordFill(word: WordTiming | undefined, timeMs: number): string {
+  const fraction = word ? (timeMs - word.start_ms) / (word.end_ms - word.start_ms) : 0;
+  return Math.round(Math.min(1, Math.max(0, fraction)) * 1000) / 10 + "%";
 }
 
 export function editableWebVtt(track: LyricsTrack): string {
