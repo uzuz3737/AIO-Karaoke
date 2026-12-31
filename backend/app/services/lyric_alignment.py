@@ -1,7 +1,5 @@
 """Map word alignments back to the user's original lyric lines."""
 
-from dataclasses import asdict
-
 from ..lyric_matching import lyric_lines, match_lyric_lines
 from .errors import PipelineError
 from .lyrics import Cue, LyricsTrack
@@ -17,8 +15,7 @@ def aligned_lines(lines, alignment):
         lines, ((round(start * 1000), round(end * 1000), word) for start, end, word in intervals),
     )
     return [
-        Cue(start_ms=match[0], end_ms=match[1], text=line, words=[asdict(word) for word in match[2]])
-        if match else None
+        Cue(**match.to_cue(line)) if match else None
         for line, match in zip(lines, matches)
     ]
 

@@ -194,11 +194,19 @@ def test_asr_runner_converts_segments_to_timed_cues(tmp_path, monkeypatch):
     from app.workers import asr_runner
 
     def transcribe(source, *, language, vad_filter, **kwargs):
-        assert source == "fixture.wav" and language is None and not vad_filter
+        assert source == "fixture samples" and language is None and not vad_filter
+        assert kwargs["word_timestamps"] and kwargs["multilingual"]
         return [
-            SimpleNamespace(start=1.2, end=2.25, text="  The bell rings  "),
+            SimpleNamespace(start=1.2, end=2.25, text="  الجرس يدق  ", words=[
+                SimpleNamespace(start=1.2, end=1.6, word=" الجرس"),
+                SimpleNamespace(start=1.7, end=2.25, word=" يدق"),
+            ]),
+            SimpleNamespace(start=2.8, end=3.4, text="今日は", words=[
+                SimpleNamespace(start=2.8, end=3.12, word="今日"),
+                SimpleNamespace(start=3.15, end=3.4, word="は"),
+            ]),
             SimpleNamespace(start=3, end=4, text=""),
-        ], SimpleNamespace(duration=5, language="en")
+        ], SimpleNamespace(duration=5, language="ar")
 
     def model(size, *, device, compute_type, download_root, **kwargs):
         assert size == "small" and device == "cpu" and compute_type == "int8"
@@ -206,12 +214,22 @@ def test_asr_runner_converts_segments_to_timed_cues(tmp_path, monkeypatch):
         return SimpleNamespace(transcribe=transcribe)
 
     monkeypatch.setenv("HF_HUB_DISABLE_TELEMETRY", "1")
+    monkeypatch.setattr(asr_runner, "read_vocals", lambda source: "fixture samples")
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=model))
     output = tmp_path / "lyrics.json"
     asr_runner.main("fixture.wav", str(output), str(tmp_path), "")
     assert json.loads(output.read_text()) == {
-        "language": "en",
-        "cues": [{"start_ms": 1200, "end_ms": 2250, "text": "The bell rings"}],
+        "language": "ar",
+        "cues": [
+            {"start_ms": 1200, "end_ms": 2250, "text": "الجرس يدق", "words": [
+                {"start_ms": 1200, "end_ms": 1600, "start_char": 0, "end_char": 5},
+                {"start_ms": 1700, "end_ms": 2250, "start_char": 6, "end_char": 9},
+            ]},
+            {"start_ms": 2800, "end_ms": 3400, "text": "今日は", "words": [
+                {"start_ms": 2800, "end_ms": 3120, "start_char": 0, "end_char": 2},
+                {"start_ms": 3150, "end_ms": 3400, "start_char": 2, "end_char": 3},
+            ]},
+        ],
     }
 
 

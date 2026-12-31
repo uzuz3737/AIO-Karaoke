@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import type { Cue } from "../lib/lyrics";
 
 export default function KaraokeWords({
@@ -10,30 +10,43 @@ export default function KaraokeWords({
   wordIndex: number;
   singing: boolean;
 }) {
-  if (!cue.words?.length) return cue.text;
-  // The backend uses Unicode code-point offsets, while JS strings use UTF-16.
-  const characters = Array.from(cue.text);
-  let end = 0;
+  const { words, tail } = useMemo(() => {
+    if (!cue.words?.length) return { words: [], tail: cue.text };
+    // The backend uses Unicode code-point offsets, while JS strings use UTF-16.
+    const characters = Array.from(cue.text);
+    // Use the browser's first-strong-direction algorithm without changing the
+    // bidirectional ordering of the visible lyric, including mixed-script lines.
+    const probe =
+      typeof document !== "undefined" && CSS.supports("selector(:dir(rtl))")
+        ? document.createElement("bdi")
+        : null;
+    let end = 0;
+    const words = cue.words.map(({ start_char, end_char }) => {
+      const gap = characters.slice(end, start_char).join("");
+      const text = characters.slice(start_char, end_char).join("");
+      end = end_char;
+      if (probe) probe.textContent = text;
+      return { start: start_char, gap, text, rtl: probe?.matches(":dir(rtl)") ?? false };
+    });
+    return { words, tail: characters.slice(end).join("") };
+  }, [cue]);
+  if (!words.length) return tail;
   return (
     <>
-      {cue.words.map((word, index) => {
-        const gap = characters.slice(end, word.start_char).join("");
-        const text = characters.slice(word.start_char, word.end_char).join("");
-        end = word.end_char;
-        return (
-          <Fragment key={word.start_char}>
-            {gap}
-            <span
-              className="karaoke-word"
-              data-sung={index <= wordIndex}
-              data-current={index === wordIndex && singing}
-            >
-              {text}
-            </span>
-          </Fragment>
-        );
-      })}
-      {characters.slice(end).join("")}
+      {words.map(({ start, gap, text, rtl }, index) => (
+        <Fragment key={start}>
+          {gap}
+          <span
+            className="karaoke-word"
+            data-rtl={rtl}
+            data-sung={index <= wordIndex}
+            data-current={index === wordIndex && singing}
+          >
+            {text}
+          </span>
+        </Fragment>
+      ))}
+      {tail}
     </>
   );
 }

@@ -124,12 +124,13 @@ def test_mixed_section_planning_uses_lyric_order_and_non_overlapping_audio():
         detected.append((start, end))
         return "en", 0.9, [("en", 0.9)]
 
-    sections = mixed_alignment_runner.plan_sections(lines, intervals, 8000, detect)
+    sections, estimates = mixed_alignment_runner.plan_sections(lines, intervals, 8000, detect)
     assert [(section.language, section.line_indexes) for section in sections] == [
         ("th", [0]), ("en", [1, 2]), ("th", [3]),
     ]
     assert detected == [(2500, 3700), (3900, 5000)]
     assert sections[0].end_ms <= sections[1].start_ms < sections[1].end_ms <= sections[2].start_ms
+    assert [estimate["text"] for estimate in estimates if estimate] == lines[:4]
 
 
 def test_mixed_section_planning_recognizes_the_audio_between_existing_anchors():
@@ -140,7 +141,7 @@ def test_mixed_section_planning_recognizes_the_audio_between_existing_anchors():
         detected.append((start, end))
         return [(2500, 3600, lines[1])]
 
-    sections = mixed_alignment_runner.plan_sections(
+    sections, _ = mixed_alignment_runner.plan_sections(
         lines, [(800, 1800, lines[0]), (4000, 4900, lines[2])], 5600,
         lambda *_: ("en", 0.9, [("en", 0.9)]), recover=recover,
     )
@@ -150,10 +151,25 @@ def test_mixed_section_planning_recognizes_the_audio_between_existing_anchors():
     ]
 
 
+@pytest.mark.parametrize(("line", "recognized", "language"), [
+    ("النَّافِذَةُ مَفْتُوحَةٌ", ["النافذة", "مفتوحة"], "ar"),
+    ("חֲלוֹן פָּתוּחַ", ["חלון", "פתוח"], "he"),
+])
+def test_mixed_estimates_preserve_supplied_vocalization(line, recognized, language):
+    _, estimates = mixed_alignment_runner.plan_sections(
+        [line], [(500, 1000, recognized[0]), (1100, 1500, recognized[1])], 2500,
+        lambda *_: (language, 0.9, [(language, 0.9)]),
+    )
+    cue = estimates[0]
+    assert cue["text"] == line
+    assert [line[word["start_char"]:word["end_char"]] for word in cue["words"]] == line.split()
+
+
 def test_mixed_alignment_uses_each_models_output_and_preserves_unmatched_lines(tmp_path, monkeypatch):
     thai = "แสงไฟยังสว่าง"
-    lines = [thai, "The window opens", "An extra unrecorded line", thai]
-    locations = [("th", 800, 2400, 0), ("en", 3000, 5400, 1), ("th", 6800, 8000, 3)]
+    arabic = "النافذة مفتوحة"
+    lines = [thai, "The window opens", arabic, "An extra unrecorded line", thai]
+    locations = [("th", 800, 2400, 0), ("en", 3000, 5400, 1), ("ar", 5600, 6500, 2), ("th", 6800, 8000, 4)]
     worker_calls = []
     stages = []
 
@@ -161,8 +177,16 @@ def test_mixed_alignment_uses_each_models_output_and_preserves_unmatched_lines(t
         if "-m" in args:
             assert args[2] == "app.workers.mixed_alignment_runner"
             progress(40)
-            return [dict(language=language, start_ms=start, end_ms=end, line_indexes=[index])
-                    for language, start, end, index in locations]
+            return {
+                "sections": [dict(language=language, start_ms=start, end_ms=end, line_indexes=[index])
+                             for language, start, end, index in locations],
+                "estimates": [None, None, {
+                    "start_ms": 5700, "end_ms": 6400, "text": arabic, "words": [
+                        {"start_ms": 5700, "end_ms": 6000, "start_char": 0, "end_char": 7},
+                        {"start_ms": 6000, "end_ms": 6400, "start_char": 8, "end_char": 14},
+                    ],
+                }, None, None],
+            }
         _, _, _, transcript, _, language, acoustic, _, start, end = args
         line = output.with_name("lyrics.lab").read_text(encoding="utf-8")
         assert str(output.with_name("lyrics.lab")) == transcript
@@ -188,13 +212,14 @@ def test_mixed_alignment_uses_each_models_output_and_preserves_unmatched_lines(t
         ("th", 800, 2400, thai), ("en", 3000, 5400, lines[1]), ("th", 6800, 8000, thai),
     ]
     assert [(cue.start_ms, cue.end_ms, cue.text) for cue in track.cues] == [
-        (1000, 1600, thai), (3200, 3800, lines[1]), (7000, 7600, thai),
+        (1000, 1600, thai), (3200, 3800, lines[1]), (5700, 6400, arabic), (7000, 7600, thai),
     ]
     assert [(cue.words[0].start_ms, cue.words[0].end_ms) for cue in track.cues] == [
-        (1000, 1600), (3200, 3800), (7000, 7600),
+        (1000, 1600), (3200, 3800), (5700, 6000), (7000, 7600),
     ]
     assert track.language == "mul" and track.alignment_model == "auto"
     assert track.alignment_models_used == ["thai_mfa", "english_us_arpa"]
-    assert track.unmatched_lines == [lines[2]]
+    assert track.estimated_cue_count == 1
+    assert track.unmatched_lines == [lines[3]]
     assert stages[0] == (5, "detecting_lyric_sections")
     assert [value for value, _ in stages] == sorted(value for value, _ in stages)

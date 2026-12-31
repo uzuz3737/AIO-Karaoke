@@ -2652,7 +2652,7 @@ details {
   text-shadow: none;
 }
 
-.karaoke-word:dir(rtl) {
+.karaoke-word[data-rtl="true"] {
   --karaoke-direction: to left;
 }
 

@@ -11,6 +11,7 @@ export type LyricsTrack = {
   attribution?: string | null;
   alignment_model?: string | null;
   alignment_models_used?: string[];
+  estimated_cue_count?: number;
 };
 
 export function cueIndexAt(cues: Cue[], time: number): number {

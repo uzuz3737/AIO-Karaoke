@@ -1,16 +1,23 @@
 """Match supplied lyric lines to recognized text while keeping their order."""
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from difflib import SequenceMatcher
 from itertools import groupby
 import unicodedata
 
 
 def normalized(text):
-    return "".join(
-        char for char in unicodedata.normalize("NFKD", text.casefold())
-        if unicodedata.category(char)[0] in "LMN"
-    )
+    letters = []
+    for char in unicodedata.normalize("NFKD", text.casefold()):
+        category = unicodedata.category(char)[0]
+        if category not in "LMN":
+            continue
+        # Transcribers often omit these marks. Keep the original marks in the
+        # displayed ranges, while retaining vowel marks in scripts such as Thai and Devanagari.
+        if category == "M" and unicodedata.name(char, "").startswith(("ARABIC ", "HEBREW ")):
+            continue
+        letters.append(char)
+    return "".join(letters)
 
 
 def lyric_lines(text):
@@ -23,6 +30,22 @@ class MatchedWord:
     end_ms: int
     start_char: int
     end_char: int
+
+
+@dataclass(frozen=True)
+class MatchedLine:
+    start_ms: int
+    end_ms: int
+    words: list[MatchedWord]
+    coverage: float
+
+    def to_cue(self, text):
+        return {
+            "start_ms": self.start_ms,
+            "end_ms": self.end_ms,
+            "text": text,
+            "words": [asdict(word) for word in self.words],
+        }
 
 
 def indexed_text(text):
@@ -60,7 +83,8 @@ def match_lyric_lines(lines, intervals, *, minimum_coverage=0.8):
         stop = offset + len(line)
         hits = [(matches[index], positions[index - offset]) for index in range(offset, stop) if index in matches]
         offset = stop
-        if not hits or len(hits) < len(line) * minimum_coverage:
+        coverage = len(hits) / len(line) if line else 0
+        if not hits or coverage < minimum_coverage:
             yield None
             continue
         start = intervals_by_index[hits[0][0]][0]
@@ -78,9 +102,4 @@ def match_lyric_lines(lines, intervals, *, minimum_coverage=0.8):
             if last > first and word_start >= previous_time and word_end <= end:
                 words.append(MatchedWord(word_start, word_end, first, last))
                 previous_end, previous_time = last, word_start
-        yield start, end, words
-
-
-def match_line_times(lines, intervals, *, minimum_coverage=0.8):
-    for match in match_lyric_lines(lines, intervals, minimum_coverage=minimum_coverage):
-        yield match[:2] if match else None
+        yield MatchedLine(start, end, words, coverage)

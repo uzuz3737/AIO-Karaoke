@@ -218,8 +218,16 @@ export default function LyricsEditor({
     track?.alignment_model === "auto"
       ? autoModels || "Auto-detect by section"
       : (savedModel?.label ?? track?.language);
+  const estimates = track?.estimated_cue_count ?? 0;
   const trackDescription = track
-    ? [sourceLabels[track.provider], timingModel, track.attribution].filter(Boolean).join(" · ")
+    ? [
+        sourceLabels[track.provider],
+        timingModel,
+        estimates > 0 && `Estimated timing on ${estimates} ${estimates === 1 ? "line" : "lines"}`,
+        track.attribution,
+      ]
+        .filter(Boolean)
+        .join(" · ")
     : "";
 
   async function queueLyrics() {
@@ -543,7 +551,8 @@ export default function LyricsEditor({
                 {autoAlign && (
                   <small>
                     Start a new lyric line when the language changes. Karaoke downloads the required
-                    models on first use.
+                    models on first use and estimates timing for languages without an alignment
+                    model.
                   </small>
                 )}
                 {engine === "audioshake" && (
@@ -554,6 +563,12 @@ export default function LyricsEditor({
                 )}
                 {engine === "qwen" && (
                   <small>Phrase timing is approximate. Review the draft before singing.</small>
+                )}
+                {(engine === "whisper" || engine === "whisper-large") && (
+                  <small>
+                    Leave the language code blank to detect language changes. Review the estimated
+                    word timing before singing.
+                  </small>
                 )}
                 {track && (
                   <label className="lyrics-replace">
