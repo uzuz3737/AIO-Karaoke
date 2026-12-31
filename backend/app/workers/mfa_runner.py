@@ -77,20 +77,44 @@ def stop_with_error(result, step, advice=None):
     raise SystemExit(message)
 
 
-def main(source, transcript, output, language, acoustic, dictionary):
+def run_pretokenized_cli(args):
+    from montreal_forced_aligner.command_line import align_one, mfa_cli
+    from montreal_forced_aligner.data import Language
+    from montreal_forced_aligner.tokenization.simple import SimpleTokenizer
+
+    original = align_one.tokenize_utterance_text
+
+    def normalize(text, lexicon, tokenizer=None, g2p_model=None, language=Language.unknown):
+        # MFA 3.3 expects two values for language-specific tokenizers, but
+        # --no_tokenization supplies SimpleTokenizer, which returns three.
+        if isinstance(tokenizer, SimpleTokenizer):
+            language = Language.unknown
+        return original(text, lexicon, tokenizer, g2p_model, language=language)
+
+    align_one.tokenize_utterance_text = normalize
+    mfa_cli(args=args, prog_name="mfa")
+
+
+def main(source, transcript, output, language, acoustic, dictionary, clip_start=None, clip_end=None):
     path = Path(transcript)
     words = tokenize(path.read_text(encoding="utf-8"), language, dictionary)
     path.write_text(words, encoding="utf-8")
     vocal = path.with_name("vocals-16k.wav")
+    seek, length = [], []
+    if clip_start is not None:
+        start, end = int(clip_start), int(clip_end)
+        seek = ["-ss", f"{start / 1000:.3f}"]
+        length = ["-t", f"{(end - start) / 1000:.3f}"]
     converted = run_tool([
-        "ffmpeg", "-nostdin", "-loglevel", "error", "-i", source,
+        "ffmpeg", "-nostdin", "-loglevel", "error", *seek, "-i", source, *length,
         "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(vocal),
     ])
     if converted.returncode:
         stop_with_error(converted, "Preparing the vocal stem")
 
     command = [
-        "mfa", "align_one", str(vocal), str(path), dictionary, acoustic, output,
+        sys.executable, str(Path(__file__).resolve()), "--mfa-cli",
+        "align_one", str(vocal), str(path), dictionary, acoustic, output,
         "--output_format", "json", "--no_tokenization",
     ]
     aligned = run_tool(command)
@@ -108,4 +132,7 @@ def main(source, transcript, output, language, acoustic, dictionary):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if sys.argv[1:2] == ["--mfa-cli"]:
+        run_pretokenized_cli(sys.argv[2:])
+    else:
+        main(*sys.argv[1:])

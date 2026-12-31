@@ -7,14 +7,18 @@ import sys
 from pathlib import Path
 
 
-def main(source: str, output: str, cache: str, language: str, size: str = "small") -> None:
+def load_model(size, cache):
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     from faster_whisper import WhisperModel
 
-    model = WhisperModel(
+    return WhisperModel(
         size, device="cpu", compute_type="int8",
         cpu_threads=min(4, os.cpu_count() or 1), download_root=cache,
     )
+
+
+def main(source: str, output: str, cache: str, language: str, size: str = "small") -> None:
+    model = load_model(size, cache)
     print(5, flush=True)
     # Use Whisper's own no-speech detection. The optional Silero VAD would
     # initialize a separate ONNX runtime, which this subprocess does not need.

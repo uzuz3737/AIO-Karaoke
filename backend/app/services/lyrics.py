@@ -43,6 +43,7 @@ class LyricsTrack(BaseModel):
     cues: list[Cue] = Field(min_length=1, max_length=MAX_CUES)
     attribution: str | None = None
     alignment_model: str | None = None
+    alignment_models_used: list[str] = Field(default_factory=list)
     unmatched_lines: list[str] = Field(default_factory=list)
 
 

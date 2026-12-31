@@ -7,10 +7,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .alignment_models import PRESETS, ensure_model
+from ..lyric_matching import lyric_lines
+from .alignment_models import AUTO_ALIGNMENT_MODEL, AUTO_PRESETS, PRESETS, ensure_model
 from .errors import CancellationRequested, PipelineError
-from .lyric_alignment import aligned_track
-from .lyrics import LyricsTrack
+from .lyric_alignment import aligned_lines, aligned_track
+from .lyrics import MAX_CUES, Cue, LyricsTrack
 from .storage import ROOT_DIR
 
 ASR_NAME = "faster-whisper small"
@@ -42,6 +43,12 @@ def mfa_command() -> list[str] | None:
         return [str(executable), "--root-prefix", str(ROOT_DIR / "runtime/cache/mamba"),
                 "run", "--prefix", str(folder / "environment"), "python"]
     return None
+
+
+def asr_cache() -> Path:
+    cache = Path(os.getenv("KARAOKE_ASR_MODELS_DIR", ROOT_DIR / "models/asr")).resolve()
+    cache.mkdir(parents=True, exist_ok=True)
+    return cache
 
 
 class Transcriber:
@@ -77,76 +84,158 @@ class Transcriber:
         aligner = mfa_command() if engine == "mfa" else None
         if engine == "mfa" and not aligner:
             raise PipelineError("Install local lyric alignment in Settings → Components.")
-        with tempfile.TemporaryDirectory(prefix="karaoke-asr-") as folder:
-            output = Path(folder) / "subtitles.json"
-            env = {**os.environ}
-            if aligner:
-                env["MFA_ROOT_DIR"] = str(ROOT_DIR / "models/mfa")
-                env["PYTHONUTF8"] = "1"
-                env["PYTHONIOENCODING"] = "utf-8"
-                env["NO_COLOR"] = "1"
-            env.pop("KARAOKE_AUDIOSHAKE_API_KEY", None)
-            env.pop("KARAOKE_MUSIXMATCH_API_KEY", None)
-            if aligner:
-                key = alignment_model or "thai_mfa"
-                if key not in PRESETS:
-                    raise PipelineError("The selected local alignment model is unavailable.")
-                language = PRESETS[key].language
-                progress(3, "preparing_alignment_model")
-                acoustic, dictionary = await ensure_model(key, ROOT_DIR / "models/mfa", should_cancel)
-                if should_cancel():
-                    raise CancellationRequested("Alignment cancelled")
-                progress(8, "aligning_lyrics")
-                transcript = Path(folder) / "lyrics.lab"
-                transcript.write_text(text, encoding="utf-8")
-                args = [*aligner, str(ROOT_DIR / "backend/app/workers/mfa_runner.py"),
-                        str(source), str(transcript), str(output), language, str(acoustic), str(dictionary)]
-            else:
-                python = qwen_interpreter() if engine == "qwen" else asr_interpreter()
-                if not python:
-                    raise PipelineError("Install the transcription engine in Settings → Components.")
-                cache = Path(os.getenv("KARAOKE_ASR_MODELS_DIR", ROOT_DIR / "models/asr")).resolve()
-                cache.mkdir(parents=True, exist_ok=True)
-                worker = "qwen_runner.py" if engine == "qwen" else "asr_runner.py"
-                args = [python, str(ROOT_DIR / "backend/app/workers" / worker),
-                        str(source), str(output), str(cache), language or ""]
-                if engine == "whisper-large":
-                    args.append("large-v3")
-            with tempfile.TemporaryFile() as log:
-                try:
-                    self.process = await asyncio.create_subprocess_exec(
-                        *args, env=env, start_new_session=os.name != "nt",
-                        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=log,
+        env = {**os.environ}
+        env.pop("KARAOKE_AUDIOSHAKE_API_KEY", None)
+        env.pop("KARAOKE_MUSIXMATCH_API_KEY", None)
+        if aligner:
+            env.update(
+                MFA_ROOT_DIR=str(ROOT_DIR / "models/mfa"), PYTHONUTF8="1",
+                PYTHONIOENCODING="utf-8", NO_COLOR="1",
+            )
+        try:
+            async with asyncio.timeout(1800):
+                with tempfile.TemporaryDirectory(prefix="karaoke-asr-") as temp:
+                    folder = Path(temp)
+                    if aligner:
+                        if alignment_model == AUTO_ALIGNMENT_MODEL:
+                            return await self._align_mixed(
+                                aligner, source, folder, text, env, progress, should_cancel,
+                            )
+                        key = alignment_model or "thai_mfa"
+                        if key not in PRESETS:
+                            raise PipelineError("The selected local alignment model is unavailable.")
+                        progress(3, "preparing_alignment_model")
+                        assets = await ensure_model(key, ROOT_DIR / "models/mfa", should_cancel)
+                        progress(8, "aligning_lyrics")
+                        data = await self._align(aligner, source, folder, text, key, assets, env, should_cancel)
+                        return aligned_track(text, data, PRESETS[key].language, key)
+                    return await self._transcribe(source, folder, language, engine, env, progress, should_cancel)
+        except TimeoutError as exc:
+            task = "Lyric alignment" if aligner else "ASR"
+            raise PipelineError(f"{task} did not finish within 30 minutes.") from exc
+
+    async def _transcribe(self, source, folder, language, engine, env, progress, should_cancel):
+        python = qwen_interpreter() if engine == "qwen" else asr_interpreter()
+        if not python:
+            raise PipelineError("Install the transcription engine in Settings → Components.")
+        output = folder / "subtitles.json"
+        worker = "qwen_runner.py" if engine == "qwen" else "asr_runner.py"
+        args = [python, str(ROOT_DIR / "backend/app/workers" / worker),
+                str(source), str(output), str(asr_cache()), language or ""]
+        if engine == "whisper-large":
+            args.append("large-v3")
+        data = await self._run_worker(args, output, env, should_cancel, progress=progress)
+        if not data.get("cues"):
+            raise PipelineError("No intelligible lyrics were detected in the vocal stem.")
+        return LyricsTrack(provider="qwen" if engine == "qwen" else "faster-whisper", **data)
+
+    async def _align(self, aligner, source, folder, text, key, assets, env, should_cancel, clip=()):
+        acoustic, dictionary = assets
+        transcript, output = folder / "lyrics.lab", folder / "subtitles.json"
+        transcript.write_text(text, encoding="utf-8")
+        args = [
+            *aligner, str(ROOT_DIR / "backend/app/workers/mfa_runner.py"), str(source),
+            str(transcript), str(output), PRESETS[key].language, str(acoustic), str(dictionary),
+            *map(str, clip),
+        ]
+        return await self._run_worker(
+            args, output, env, should_cancel, task=f"Lyric alignment failed ({PRESETS[key].label})",
+        )
+
+    async def _align_mixed(self, aligner, source, folder, text, env, progress, should_cancel):
+        python = asr_interpreter()
+        if not python:
+            raise PipelineError("Install Lyric transcription in Settings → Components for mixed-language alignment.")
+        lines = lyric_lines(text)
+        if not lines or len(lines) > MAX_CUES:
+            raise PipelineError(f"Supply between 1 and {MAX_CUES} lyric lines.")
+        reference, output = folder / "reference.txt", folder / "sections.json"
+        reference.write_text(text, encoding="utf-8")
+        progress(5, "detecting_lyric_sections")
+        sections = await self._run_worker(
+            [python, "-m", "app.workers.mixed_alignment_runner", str(source),
+             str(reference), str(output), str(asr_cache())],
+            output, env, should_cancel, cwd=ROOT_DIR / "backend",
+            progress=lambda value: progress(5 + round(value * .4), "detecting_lyric_sections"),
+            task="Could not detect lyric sections",
+        )
+        sections = [(section, AUTO_PRESETS[section["language"]])
+                    for section in sections if section["language"] in AUTO_PRESETS]
+        if not sections:
+            raise PipelineError(
+                "Could not locate lyric sections with supported models. "
+                "Check that the lyrics match the recording and put each language on its own line."
+            )
+        assets = {}
+        cues = {}
+        used = {}
+        first_error = None
+        for index, (section, key) in enumerate(sections):
+            if should_cancel():
+                raise CancellationRequested("Alignment cancelled")
+            value = 45 + round(index / len(sections) * 49)
+            if key not in assets:
+                progress(value, f"preparing_alignment_model ({PRESETS[key].label})")
+                assets[key] = await ensure_model(key, ROOT_DIR / "models/mfa", should_cancel)
+            progress(value, f"aligning_lyrics ({index + 1}/{len(sections)}, {PRESETS[key].label})")
+            clip_folder = folder / f"section-{index + 1}"
+            clip_folder.mkdir()
+            indexes = section["line_indexes"]
+            section_lines = [lines[line] for line in indexes]
+            start, end = section["start_ms"], section["end_ms"]
+            try:
+                data = await self._align(
+                    aligner, source, clip_folder, "\n".join(section_lines), key, assets[key], env,
+                    should_cancel, clip=(start, end),
+                )
+            except CancellationRequested:
+                raise
+            except PipelineError as exc:
+                first_error = first_error or exc
+                continue
+            for line, cue in zip(indexes, aligned_lines(section_lines, data)):
+                if cue and cue.start_ms + start < end:
+                    cues[line] = Cue(
+                        text=cue.text, start_ms=cue.start_ms + start, end_ms=min(cue.end_ms + start, end),
                     )
-                    async with asyncio.timeout(1800):
-                        assert self.process.stdout is not None
-                        async for line in self.process.stdout:
-                            if should_cancel():
-                                raise CancellationRequested("Transcription cancelled")
-                            value = line.strip()
-                            if value.isdigit():
-                                progress(min(95, max(5, int(value))))
-                        code = await self.process.wait()
+                    used[key] = PRESETS[key].language
+        if not cues:
+            raise first_error or PipelineError("The selected models could not align any lyric lines to the detected sections.")
+        return LyricsTrack(
+            provider="mfa", language=next(iter(used.values())) if len(set(used.values())) == 1 else "mul",
+            alignment_model=AUTO_ALIGNMENT_MODEL, alignment_models_used=list(used),
+            cues=[cues[index] for index in sorted(cues)],
+            unmatched_lines=[line for index, line in enumerate(lines) if index not in cues],
+        )
+
+    async def _run_worker(self, args, output, env, should_cancel, *, progress=None, task=None, cwd=None):
+        if should_cancel():
+            raise CancellationRequested("Transcription cancelled")
+        with tempfile.TemporaryFile() as log:
+            try:
+                self.process = await asyncio.create_subprocess_exec(
+                    *args, env=env, cwd=cwd, start_new_session=os.name != "nt",
+                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=log,
+                )
+                assert self.process.stdout is not None
+                async for line in self.process.stdout:
                     if should_cancel():
                         raise CancellationRequested("Transcription cancelled")
-                    if code:
-                        end = log.seek(0, os.SEEK_END)
-                        log.seek(max(0, end - 4096))
-                        error = log.read().decode(errors="replace").strip()
-                        if aligner:
-                            details = error or f"Montreal Forced Aligner exited with code {code}."
-                            raise PipelineError(f"Lyric alignment failed ({PRESETS[key].label}). {details}")
-                        last_line = error.splitlines()[-1] if error else "Check the model cache and ASR installation."
-                        raise PipelineError(f"ASR failed. {last_line}")
-                    data = json.loads(output.read_text(encoding="utf-8"))
-                    if aligner:
-                        return aligned_track(text, data, language, key)
-                    if not data.get("cues"):
-                        raise PipelineError("No intelligible lyrics were detected in the vocal stem.")
-                    return LyricsTrack(provider="qwen" if engine == "qwen" else "faster-whisper", **data)
-                except TimeoutError as exc:
-                    task = "Lyric alignment" if aligner else "ASR"
-                    raise PipelineError(f"{task} did not finish within 30 minutes.") from exc
-                finally:
-                    await self.cancel()
-                    self.process = None
+                    value = line.strip()
+                    if progress and value.isdigit():
+                        progress(min(95, max(5, int(value))))
+                code = await self.process.wait()
+                if should_cancel():
+                    raise CancellationRequested("Transcription cancelled")
+                if code:
+                    end = log.seek(0, os.SEEK_END)
+                    log.seek(max(0, end - 4096))
+                    error = log.read().decode(errors="replace").strip()
+                    if task:
+                        raise PipelineError(f"{task}. {error or f'Worker exited with code {code}.'}")
+                    last_line = error.splitlines()[-1] if error else "Check the model cache and ASR installation."
+                    raise PipelineError(f"ASR failed. {last_line}")
+                return json.loads(output.read_text(encoding="utf-8"))
+            finally:
+                await self.cancel()
+                self.process = None

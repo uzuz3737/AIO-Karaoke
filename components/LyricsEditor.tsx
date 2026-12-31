@@ -198,19 +198,28 @@ export default function LyricsEditor({
   const engine = aligning ? aligner : transcriber;
   const models = options?.mfa_models ?? [];
   const savedModel = models.find((item) => item.id === track?.alignment_model);
-  const selectedModel = models.find((item) => item.id === alignmentModel) ?? savedModel;
-  const selectedEngineReady = options?.[engine === "whisper-large" ? "whisper" : engine];
+  const selectedModelId = alignmentModel || track?.alignment_model || "";
+  const selectedModel = models.find((item) => item.id === selectedModelId);
+  const autoAlign = engine === "mfa" && selectedModelId === "auto";
+  const selectedEngineReady =
+    options?.[engine === "whisper-large" ? "whisper" : engine] && (!autoAlign || options?.whisper);
   const canQueue =
     !busy &&
     selectedEngineReady &&
     recording.vocals_path &&
     (!track || replace) &&
     (!aligning || reference.trim()) &&
-    (engine !== "mfa" || selectedModel);
+    (engine !== "mfa" || autoAlign || selectedModel);
+  const autoModels = track?.alignment_models_used
+    ?.map((id) => models.find((model) => model.id === id)?.label)
+    .filter(Boolean)
+    .join(", ");
+  const timingModel =
+    track?.alignment_model === "auto"
+      ? autoModels || "Auto-detect by section"
+      : (savedModel?.label ?? track?.language);
   const trackDescription = track
-    ? [sourceLabels[track.provider], savedModel?.label ?? track.language, track.attribution]
-        .filter(Boolean)
-        .join(" · ")
+    ? [sourceLabels[track.provider], timingModel, track.attribution].filter(Boolean).join(" · ")
     : "";
 
   async function queueLyrics() {
@@ -224,8 +233,10 @@ export default function LyricsEditor({
           replace,
           allow_cloud: engine === "audioshake",
           language:
-            engine === "mfa" ? selectedModel?.language : language.trim().toLowerCase() || null,
-          alignment_model: engine === "mfa" ? selectedModel?.id : null,
+            engine === "mfa"
+              ? (selectedModel?.language ?? null)
+              : language.trim().toLowerCase() || null,
+          alignment_model: engine === "mfa" ? selectedModelId : null,
           text: aligning ? reference.trim() : null,
           attribution: aligning ? attribution || null : null,
         }),
@@ -467,12 +478,13 @@ export default function LyricsEditor({
                       Alignment model
                       <select
                         className="text-input"
-                        value={selectedModel?.id ?? ""}
+                        value={autoAlign ? "auto" : (selectedModel?.id ?? "")}
                         onChange={(event) => setAlignmentModel(event.target.value)}
                       >
                         <option value="" disabled>
                           Choose a language or accent
                         </option>
+                        <option value="auto">Auto-detect by section</option>
                         {models.map((model) => (
                           <option key={model.id} value={model.id}>
                             {model.label}
@@ -517,7 +529,9 @@ export default function LyricsEditor({
                   <p className="lyrics-form-message">
                     {engine === "audioshake"
                       ? "Configure an AudioShake API key on the server."
-                      : "Install this engine under Settings → Components."}
+                      : autoAlign
+                        ? "Install Local lyric alignment and Lyric transcription in Settings → Components."
+                        : "Install this engine under Settings → Components."}
                   </p>
                 )}
                 {!recording.vocals_path && (
@@ -525,6 +539,12 @@ export default function LyricsEditor({
                 )}
                 {engine === "mfa" && selectedModel && !selectedModel.installed && (
                   <small>Karaoke downloads this model on first use.</small>
+                )}
+                {autoAlign && (
+                  <small>
+                    Start a new lyric line when the language changes. Karaoke downloads the required
+                    models on first use.
+                  </small>
                 )}
                 {engine === "audioshake" && (
                   <small>

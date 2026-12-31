@@ -12,6 +12,7 @@ from .errors import CancellationRequested, PipelineError
 from .storage import ROOT_DIR
 
 _RELEASES = "https://github.com/MontrealCorpusTools/mfa-models/releases/download"
+AUTO_ALIGNMENT_MODEL = "auto"
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,10 @@ PRESETS = {
     "vietnamese_hanoi_mfa": AlignmentPreset("vi", "Vietnamese (Hanoi)", "vietnamese_mfa", "v3.0.0", "v3.0.0"),
     "vietnamese_ho_chi_minh_city_mfa": AlignmentPreset("vi", "Vietnamese (Ho Chi Minh City)", "vietnamese_mfa", "v3.0.0", "v3.0.0"),
 }
+
+# Use the catalog's first regional preset by default, with US English for auto detection.
+AUTO_PRESETS = {preset.language: key for key, preset in reversed(PRESETS.items())}
+AUTO_PRESETS["en"] = "english_us_arpa"
 
 
 def model_paths(key: str, root: Path):

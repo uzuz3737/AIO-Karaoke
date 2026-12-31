@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import ProcessingJob, Recording
 from ..schemas import JobRead
-from ..services.alignment_models import PRESETS, model_options
+from ..services.alignment_models import AUTO_ALIGNMENT_MODEL, PRESETS, model_options
 from ..services.asr import asr_interpreter, mfa_command, qwen_interpreter
 from ..services.errors import PipelineError, YouTubeError
 from ..services.lyrics_providers import licensed_lyrics
@@ -251,11 +251,16 @@ async def queue_transcription(
             raise HTTPException(422, "Provide the lyrics to align.")
         if model is None and language == "th":
             model = "thai_mfa"
-        if model not in PRESETS:
+        if model != AUTO_ALIGNMENT_MODEL and model not in PRESETS:
             raise HTTPException(422, "Choose an available local alignment model.")
-        language = PRESETS[model].language
         if not mfa_command():
             raise HTTPException(503, "Install local lyric alignment in Settings → Components.")
+        if model == AUTO_ALIGNMENT_MODEL:
+            if not asr_interpreter():
+                raise HTTPException(503, "Install Lyric transcription in Settings → Components for mixed-language alignment.")
+            language = None
+        else:
+            language = PRESETS[model].language
     elif engine == "audioshake":
         if not payload.allow_cloud:
             raise HTTPException(422, "Confirm sending the vocal stem and any supplied lyrics to AudioShake.")

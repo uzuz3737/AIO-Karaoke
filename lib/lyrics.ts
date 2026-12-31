@@ -9,6 +9,7 @@ export type LyricsTrack = {
   unmatched_lines?: string[];
   attribution?: string | null;
   alignment_model?: string | null;
+  alignment_models_used?: string[];
 };
 
 export function cueIndexAt(cues: Cue[], time: number): number {
