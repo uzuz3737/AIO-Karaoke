@@ -177,9 +177,10 @@ def test_mixed_alignment_batches_models_and_preserves_unmatched_lines(tmp_path, 
     batch_calls = []
     stages = []
 
-    async def run_worker(args, output, env, should_cancel, *, progress=None, task=None, cwd=None):
+    async def run_worker(args, output, env, should_cancel, *, progress=None, task=None, cwd=None, on_device=None):
         if "-m" in args:
             assert args[2] == "app.workers.mixed_alignment_runner"
+            on_device("cuda")
             progress(40)
             return {
                 "sections": [dict(language=language, start_ms=start, end_ms=end, line_indexes=[index])
@@ -234,8 +235,9 @@ def test_mixed_alignment_batches_models_and_preserves_unmatched_lines(tmp_path, 
     assert track.language == "mul" and track.alignment_model == "auto"
     assert track.alignment_models_used == ["thai_mfa", "english_us_arpa"]
     assert track.estimated_cue_count == 1
+    assert track.whisper_device == "cuda"
     assert track.unmatched_lines == [lines[3]]
-    assert stages[0] == (5, "detecting_lyric_sections")
+    assert stages[:2] == [(5, "detecting_lyric_sections"), (7, "detecting_lyric_sections (GPU)")]
     assert [value for value, _ in stages] == sorted(value for value, _ in stages)
 
 

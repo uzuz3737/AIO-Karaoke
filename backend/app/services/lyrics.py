@@ -79,6 +79,7 @@ class LyricsTrack(BaseModel):
     alignment_model: str | None = None
     alignment_models_used: list[str] = Field(default_factory=list)
     estimated_cue_count: int = Field(default=0, ge=0, le=MAX_CUES)
+    whisper_device: Literal["cpu", "cuda", "mps"] | None = None
     unmatched_lines: list[str] = Field(default_factory=list)
 
 

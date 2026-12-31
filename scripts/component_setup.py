@@ -11,7 +11,7 @@ import venv
 from . import local_tools, mfa_install, python_packages, uvr_install
 from .install_progress import report
 
-COMPONENTS = ("media", "uvr", "uvr-cuda", "asr", "qwen", "mfa")
+COMPONENTS = ("media", "uvr", "uvr-cuda", "asr", "asr-cuda", "qwen", "mfa")
 
 
 def asr_python(root):
@@ -26,6 +26,7 @@ def component_folder(root, component):
         "uvr": cpu.parents[1],
         "uvr-cuda": cuda.parents[1],
         "asr": asr_python(root).parents[1],
+        "asr-cuda": root / "engines/asr-cuda",
         "qwen": root / "engines/qwen/.venv",
         "mfa": root / "engines/mfa",
     }[component]
@@ -33,6 +34,28 @@ def component_folder(root, component):
 
 def install_asr(root):
     install_python_component(root, asr_python(root), "asr")
+
+
+def install_asr_cuda(root, folder):
+    if local_tools.target() not in {"linux-x64", "win32-x64"}:
+        raise ValueError("Whisper CUDA runtime is available on x64 Linux and Windows.")
+    install_asr(root)
+    if (folder / ".ready").is_file():
+        return
+    python = asr_python(root)
+    # Existing installations can have a CTranslate2 build that still needs cuDNN.
+    python_packages.install(root, python, "-r", root / "backend/requirements-asr.txt", phase="asr")
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".asr-cuda-") as work:
+        staged = Path(work) / "runtime"
+        python_packages.install(
+            root, python, "--target", staged, "--only-binary=:all:",
+            "nvidia-cuda-runtime-cu12>=12,<13", "nvidia-cublas-cu12>=12,<13", phase="asr_cuda",
+        )
+        (staged / ".ready").touch()
+        if folder.is_dir():
+            folder.rename(Path(work) / "old")
+        staged.rename(folder)
+    report("finalize")
 
 
 def install_python_component(root, python, name):
@@ -62,6 +85,8 @@ def manage(root, action, component):
         local_tools.ensure_media(root, local=True)
     elif component == "asr":
         install_asr(root)
+    elif component == "asr-cuda":
+        install_asr_cuda(root, folder)
     elif component == "qwen":
         python = folder / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         install_python_component(root, python, "qwen")

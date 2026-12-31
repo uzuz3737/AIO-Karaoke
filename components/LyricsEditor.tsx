@@ -228,6 +228,10 @@ export default function LyricsEditor({
     ? [
         sourceLabels[track.provider],
         timingModel,
+        track.whisper_device &&
+          { cuda: "Whisper on GPU", mps: "Whisper on Apple GPU", cpu: "Whisper on CPU" }[
+            track.whisper_device
+          ],
         estimates > 0 && `Estimated timing on ${estimates} ${estimates === 1 ? "line" : "lines"}`,
         track.attribution,
       ]

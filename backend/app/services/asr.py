@@ -13,8 +13,23 @@ from .errors import CancellationRequested, PipelineError
 from .lyric_alignment import aligned_lines, aligned_track
 from .lyrics import MAX_CUES, Cue, LyricsTrack
 from .storage import ROOT_DIR
+from .whisper_cuda import whisper_environment
 
 ASR_NAME = "faster-whisper small"
+
+
+class WhisperGpuError(PipelineError):
+    """The Whisper worker failed before it could complete GPU inference."""
+
+
+def retry_whisper_on_cpu(device, code, error):
+    if device in {"cuda", "mps"}:
+        return True
+    if device == "cpu":
+        return False
+    return code < 0 or code >= 0xc0000000 or any(
+        name in error.lower() for name in ("cuda", "cudnn", "cublas", "nvrtc", "metal", "mps")
+    )
 
 
 def managed_asr_python() -> Path:
@@ -126,9 +141,12 @@ class Transcriber:
                 str(asr_cache()), language or ""]
         if engine == "whisper-large":
             args.append("large-v3")
-        data = await self._run_worker(
-            args, output, env, should_cancel, progress=progress, cwd=ROOT_DIR / "backend",
-        )
+        if engine == "qwen":
+            data = await self._run_worker(
+                args, output, env, should_cancel, progress=progress, cwd=ROOT_DIR / "backend",
+            )
+        else:
+            data = await self._run_whisper_worker(args, output, env, progress, should_cancel)
         if not data.get("cues"):
             raise PipelineError("No intelligible lyrics were detected in the vocal stem.")
         return LyricsTrack(provider="qwen" if engine == "qwen" else "faster-whisper", **data)
@@ -177,12 +195,7 @@ class Transcriber:
                 str(reference), str(output), str(asr_cache())]
         if not fast:
             args.append(str(vocal))
-        plan = await self._run_worker(
-            args,
-            output, env, should_cancel, cwd=ROOT_DIR / "backend",
-            progress=lambda value: progress(5 + round(value * .4), "detecting_lyric_sections"),
-            task="Could not detect lyric sections",
-        )
+        plan = await self._run_whisper_worker(args, output, env, progress, should_cancel, mixed=True)
         sections = plan["sections"]
         if not sections:
             raise PipelineError(
@@ -257,6 +270,7 @@ class Transcriber:
             provider="mfa", language=next(iter(languages)) if len(languages) == 1 else "mul",
             alignment_model=FAST_ALIGNMENT_MODEL if fast else AUTO_ALIGNMENT_MODEL, alignment_models_used=used,
             estimated_cue_count=estimated,
+            whisper_device=plan.get("whisper_device"),
             cues=[cues[index] for index in sorted(cues)],
             unmatched_lines=[line for index, line in enumerate(lines) if index not in cues],
         )
@@ -286,9 +300,44 @@ class Transcriber:
                     cues[line] = shifted
         return cues, first_error
 
-    async def _run_worker(self, args, output, env, should_cancel, *, progress=None, task=None, cwd=None):
+    async def _run_whisper_worker(self, args, output, env, progress, should_cancel, *, mixed=False):
+        reached = 5
+        device = None
+        stage = "detecting_lyric_sections" if mixed else "transcribing_lyrics"
+
+        def report(value):
+            nonlocal reached
+            reached = max(reached, 5 + round(value * .4) if mixed else value)
+            label = {"cuda": "GPU", "mps": "Apple GPU", "cpu": "CPU"}.get(device)
+            progress(reached, f"{stage} ({label})" if label else stage)
+
+        def select_device(selected):
+            nonlocal device
+            device = selected
+            report(5)
+
+        async def execute(settings):
+            return await self._run_worker(
+                args, output, settings, should_cancel, cwd=ROOT_DIR / "backend",
+                progress=report, on_device=select_device,
+                task="Could not detect lyric sections" if mixed else None,
+            )
+
+        try:
+            data = await execute(whisper_environment(ROOT_DIR, args[0], env))
+        except WhisperGpuError:
+            progress(reached, "retrying_whisper_on_cpu")
+            device = None
+            output.unlink(missing_ok=True)
+            data = await execute({**env, "KARAOKE_WHISPER_DEVICE": "cpu"})
+        if device:
+            data["whisper_device"] = device
+        return data
+
+    async def _run_worker(self, args, output, env, should_cancel, *, progress=None, task=None, cwd=None, on_device=None):
         if should_cancel():
             raise CancellationRequested("Transcription cancelled")
+        device = None
         with tempfile.TemporaryFile() as log:
             try:
                 self.process = await asyncio.create_subprocess_exec(
@@ -300,6 +349,9 @@ class Transcriber:
                     if should_cancel():
                         raise CancellationRequested("Transcription cancelled")
                     value = line.strip()
+                    if on_device and value in {b"whisper-device:cpu", b"whisper-device:cuda", b"whisper-device:mps"}:
+                        device = value.partition(b":")[2].decode("ascii")
+                        on_device(device)
                     if progress and value.isdigit():
                         progress(min(95, max(5, int(value))))
                 code = await self.process.wait()
@@ -309,10 +361,16 @@ class Transcriber:
                     end = log.seek(0, os.SEEK_END)
                     log.seek(max(0, end - 4096))
                     error = log.read().decode(errors="replace").strip()
+                    failure = PipelineError
+                    if (
+                        on_device and env.get("KARAOKE_WHISPER_DEVICE", "").lower() != "cpu"
+                        and retry_whisper_on_cpu(device, code, error)
+                    ):
+                        failure = WhisperGpuError
                     if task:
-                        raise PipelineError(f"{task}. {error or f'Worker exited with code {code}.'}")
+                        raise failure(f"{task}. {error or f'Worker exited with code {code}.'}")
                     last_line = error.splitlines()[-1] if error else "Check the model cache and ASR installation."
-                    raise PipelineError(f"ASR failed. {last_line}")
+                    raise failure(f"ASR failed. {last_line}")
                 return json.loads(output.read_text(encoding="utf-8"))
             finally:
                 await self.cancel()

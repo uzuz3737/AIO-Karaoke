@@ -7,7 +7,7 @@ import { formatDuration } from "../lib/format";
 import ConfirmButton from "./ConfirmButton";
 import Modal from "./Modal";
 
-type ComponentId = "media" | "uvr" | "uvr-cuda" | "asr" | "qwen" | "mfa";
+type ComponentId = "media" | "uvr" | "uvr-cuda" | "asr" | "asr-cuda" | "qwen" | "mfa";
 type Component = {
   id: ComponentId;
   installed: boolean;
@@ -55,6 +55,11 @@ const items = {
     detail: "Generate timed subtitles locally with faster-whisper.",
     icon: Captions,
   },
+  "asr-cuda": {
+    title: "Whisper for NVIDIA",
+    detail: "CUDA libraries for Whisper on x64 Linux and Windows. Includes Lyric transcription.",
+    icon: Cpu,
+  },
   qwen: { title: "Qwen3 singing transcription", detail: "Local 1.7B model. Downloads weights on first use.", icon: Captions },
   mfa: { title: "Local lyric alignment", detail: "Time lyrics with a language model you choose.", icon: Captions },
 };
@@ -67,6 +72,7 @@ const steps: Record<string, string> = {
   torch: "Installing PyTorch",
   uvr_runtime: "Installing UVR 6 dependencies",
   asr: "Installing transcription dependencies",
+  asr_cuda: "Installing Whisper CUDA libraries",
   qwen: "Installing Qwen transcription dependencies",
   aligner: "Installing Montreal Forced Aligner",
   python_packages: "Installing Python packages",

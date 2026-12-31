@@ -121,8 +121,8 @@ def write_model_audio(path, audio):
 
 def main(source, reference, output, cache, model_audio=None):
     lines = lyric_lines(Path(reference).read_text(encoding="utf-8"))
-    model = load_model("small", cache)
     audio = read_vocals(source)
+    model = load_model("small", cache)
     duration_ms = round(len(audio) * 1000 / SAMPLE_RATE)
     samples_per_ms = SAMPLE_RATE // 1000
     print(5, flush=True)

@@ -213,7 +213,8 @@ def test_asr_runner_converts_segments_to_timed_cues(tmp_path, monkeypatch):
         assert download_root == str(tmp_path)
         return SimpleNamespace(transcribe=transcribe)
 
-    monkeypatch.setenv("HF_HUB_DISABLE_TELEMETRY", "1")
+    monkeypatch.setenv("KARAOKE_WHISPER_DEVICE", "cpu")
+    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace())
     monkeypatch.setattr(asr_runner, "read_vocals", lambda source: "fixture samples")
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=model))
     output = tmp_path / "lyrics.json"
@@ -231,6 +232,30 @@ def test_asr_runner_converts_segments_to_timed_cues(tmp_path, monkeypatch):
             ]},
         ],
     }
+
+
+@pytest.mark.parametrize(("target", "device", "compute_type"), [
+    ("linux", "cuda", "int8_float16"),
+    ("darwin", "mps", "float16"),
+])
+def test_whisper_prefers_supported_gpu_compute_type(tmp_path, monkeypatch, capsys, target, device, compute_type):
+    import sys
+    from types import SimpleNamespace
+
+    from app.workers import asr_runner
+
+    monkeypatch.setattr(asr_runner.sys, "platform", target)
+    monkeypatch.setattr(asr_runner.platform, "machine", lambda: "arm64")
+    monkeypatch.delenv("KARAOKE_WHISPER_DEVICE", raising=False)
+    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace(
+        get_cuda_device_count=lambda: 1, get_supported_compute_types=lambda device: {"float16", "int8_float16"},
+    ))
+    model = MagicMock()
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=model))
+    asr_runner.load_model("large-v3", str(tmp_path))
+    assert model.call_args.kwargs["device"] == device
+    assert model.call_args.kwargs["compute_type"] == compute_type
+    assert f"whisper-device:{device}" in capsys.readouterr().out
 
 
 def test_caption_language_can_replace_a_saved_track(monkeypatch):

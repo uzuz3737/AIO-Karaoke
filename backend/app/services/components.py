@@ -15,9 +15,10 @@ from time import monotonic
 from .asr import asr_interpreter, managed_asr_python, mfa_command, qwen_interpreter
 from .storage import ROOT_DIR, STORAGE_DIR
 from .uvr import command as uvr_command, managed_interpreters
+from .whisper_cuda import managed_cuda_supported
 
 maintenance = Lock()
-COMPONENTS = ("media", "uvr", "uvr-cuda", "asr", "qwen", "mfa")
+COMPONENTS = ("media", "uvr", "uvr-cuda", "asr", "asr-cuda", "qwen", "mfa")
 
 
 def target():
@@ -48,6 +49,7 @@ def status_rows():
     gpu_available = cuda.is_file() and (cuda.parents[1] / ".ready").is_file()
     managed_asr = managed_asr_python()
     asr = asr_interpreter()
+    asr_cuda = ROOT_DIR / "engines/asr-cuda"
     qwen = qwen_interpreter()
     aligner = mfa_command()
     mfa_managed = (ROOT_DIR / "engines/mfa").is_dir()
@@ -65,6 +67,8 @@ def status_rows():
              managed=managed_asr.parents[1].is_dir(), supported=True,
              external=asr is not None and asr != str(managed_asr),
              active=asr is not None),
+        dict(id="asr-cuda", installed=(asr_cuda / ".ready").is_file(), managed=asr_cuda.is_dir(),
+             supported=managed_cuda_supported(), external=False, active=False),
         dict(id="qwen", installed=bool(qwen), managed=(ROOT_DIR / "engines/qwen/.venv").is_dir(),
              supported=python_supported, external=False, active=bool(qwen)),
         dict(id="mfa", installed=bool(aligner), managed=mfa_managed,

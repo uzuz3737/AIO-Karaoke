@@ -108,3 +108,31 @@ def test_removing_managed_asr_keeps_cached_models(tmp_path, monkeypatch):
     manage(tmp_path, "remove", "asr")
     assert not python.parents[1].exists()
     assert model.read_bytes() == b"fixture"
+
+
+def test_managed_whisper_cuda_runtime_installs_and_removes_separately(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from scripts import component_setup
+
+    monkeypatch.setattr(component_setup.local_tools, "target", lambda: "linux-x64")
+    asr_python = component_setup.asr_python(tmp_path)
+
+    def install_asr(root):
+        asr_python.parent.mkdir(parents=True, exist_ok=True)
+        asr_python.touch()
+
+    def install_packages(root, python, *args, phase):
+        assert root == tmp_path and python == asr_python
+        if phase == "asr_cuda":
+            target = args[args.index("--target") + 1]
+            assert any(arg.startswith("nvidia-cublas-cu12") for arg in args if isinstance(arg, str))
+            (target / "nvidia/cublas/lib").mkdir(parents=True)
+
+    monkeypatch.setattr(component_setup, "install_asr", install_asr)
+    monkeypatch.setattr(component_setup.python_packages, "install", install_packages)
+    component_setup.manage(tmp_path, "install", "asr-cuda")
+    target = component_setup.component_folder(tmp_path, "asr-cuda")
+    assert (target / ".ready").is_file()
+    assert (target / "nvidia/cublas/lib").is_dir()
+    component_setup.manage(tmp_path, "remove", "asr-cuda")
+    assert asr_python.is_file() and not target.exists()

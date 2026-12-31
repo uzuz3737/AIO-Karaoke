@@ -67,6 +67,7 @@ From a second device, open the server’s actual address, for example `http://19
 | `runtime/uv/.venv/` | Project-local copy of uv when installed by setup |
 | `.venv/`, `node_modules/` | Python and frontend dependencies |
 | `engines/asr/.venv/` | Isolated faster-whisper runtime |
+| `engines/asr-cuda/` | Optional NVIDIA CUDA libraries for faster-whisper |
 | `models/asr/` | Optional faster-whisper model cache |
 | `models/melband/` | Native model weights downloaded on first use |
 | `engines/uvr6/.venv/` | Standard UVR 6 Python environment |
@@ -114,6 +115,7 @@ Preparing a YouTube recording checks for captions and keeps any subtitles alread
 - For mixed-language songs, choose **Auto-detect by section** in **Alignment model**. Install both **Local lyric alignment** and **Lyric transcription** from **Settings → Components**. Put language changes on separate lines. Karaoke uses faster-whisper to find the supplied lyrics and picks a local alignment model for each supported section. For other languages it keeps your supplied text and uses the recognized word timings where it finds a close match. **Preview & timing** reports estimated timings and lines that need review.
 - **Fast timing (estimated)** uses only **Lyric transcription** to time the supplied lyrics. It skips the Montreal Forced Aligner pass and flags the estimated lines for review.
 - **Transcribe** offers local faster-whisper Small and Large v3 with estimated word timing. Install **Lyric transcription** and leave **Language code** blank to detect language changes. Install **Qwen3 singing transcription** separately for another local draft option with phrase timing. Model weights download on first use.
+- Whisper automatically uses a supported NVIDIA GPU with compatible CUDA libraries on Linux or Windows. It can reuse the **UVR 6 for NVIDIA** runtime. If the libraries are missing, install **Whisper for NVIDIA** in **Settings → Components**. On Apple Silicon, Whisper can use CTranslate2’s experimental Metal backend when available. Processing shows the device and retries on CPU after GPU failures. Set `KARAOKE_WHISPER_DEVICE=cpu` to force CPU. In **Auto-detect by section**, Whisper can use the GPU for section detection and MFA runs the final alignment on CPU.
 - Use **Fetch lyrics** inside **Align lyrics** to search LRCLIB by song and artist. Review the recording match and choose **Use these lyrics** to fill the editable alignment draft.
 - Set `KARAOKE_MUSIXMATCH_API_KEY` on the server to add Musixmatch as a source in **Fetch lyrics**. Use a Musixmatch plan that permits full text, storage and display in your app. Check the matched artist and song before using the lyric sheet.
 - Set `KARAOKE_AUDIOSHAKE_API_KEY` on the server to enable optional cloud alignment or transcription. **Send to AudioShake** uploads the prepared vocal stem and any supplied lyrics and can use paid credits. Cancelling in Karaoke stops local tracking. An already submitted task can continue on AudioShake.

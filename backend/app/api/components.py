@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/components", tags=["components"])
 
 class ChangeComponents(BaseModel):
     action: Literal["install", "remove"]
-    components: list[Literal["media", "uvr", "uvr-cuda", "asr", "qwen", "mfa"]] = Field(min_length=1, max_length=6)
+    components: list[Literal["media", "uvr", "uvr-cuda", "asr", "asr-cuda", "qwen", "mfa"]] = Field(min_length=1, max_length=7)
 
 
 def require_studio_origin(request: Request):

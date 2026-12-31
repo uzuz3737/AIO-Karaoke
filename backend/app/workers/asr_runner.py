@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -10,14 +11,46 @@ from pathlib import Path
 from ..lyric_matching import match_lyric_lines
 
 SAMPLE_RATE = 16000
+_dll_handles = []
+
+
+def whisper_device(ctranslate2):
+    if os.getenv("KARAOKE_WHISPER_DEVICE", "").lower() == "cpu":
+        return "cpu"
+    try:
+        if sys.platform in {"linux", "win32"} and ctranslate2.get_cuda_device_count() > 0:
+            return "cuda"
+        if sys.platform == "darwin" and platform.machine().lower() in {"arm64", "aarch64"}:
+            if ctranslate2.get_supported_compute_types("mps"):
+                return "mps"
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return "cpu"
 
 
 def load_model(size, cache):
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    if sys.platform == "win32" and os.getenv("KARAOKE_WHISPER_DEVICE", "").lower() != "cpu":
+        for path in filter(None, os.getenv("KARAOKE_CUDA_LIBRARY_DIRS", "").split(os.pathsep)):
+            try:
+                _dll_handles.append(os.add_dll_directory(path))
+            except OSError:
+                continue
+
+    import ctranslate2
     from faster_whisper import WhisperModel
 
+    device = whisper_device(ctranslate2)
+    print(f"whisper-device:{device}", flush=True)
+    compute_type = "float16" if device == "mps" else "int8"
+    if device == "cuda":
+        supported = ctranslate2.get_supported_compute_types("cuda")
+        compute_type = next(
+            (choice for choice in ("int8_float16", "float16", "int8_float32") if choice in supported),
+            "auto",
+        )
     return WhisperModel(
-        size, device="cpu", compute_type="int8",
+        size, device=device, compute_type=compute_type,
         cpu_threads=min(4, os.cpu_count() or 1), download_root=cache,
     )
 
@@ -43,12 +76,13 @@ def word_intervals(segment, offset_ms=0):
 
 
 def main(source: str, output: str, cache: str, language: str, size: str = "small") -> None:
+    audio = read_vocals(source)
     model = load_model(size, cache)
     print(5, flush=True)
     # Use Whisper's own no-speech detection. The optional Silero VAD would
     # initialize a separate ONNX runtime, which this subprocess does not need.
     segments, info = model.transcribe(
-        read_vocals(source), language=language or None, multilingual=not language, vad_filter=False,
+        audio, language=language or None, multilingual=not language, vad_filter=False,
         condition_on_previous_text=False, beam_size=3, word_timestamps=True,
     )
     cues = []

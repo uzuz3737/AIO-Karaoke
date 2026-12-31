@@ -53,6 +53,7 @@ export function formatStageLabel(value: string): string {
   if (value === "loading_asr") return "Loading speech model";
   if (value === "transcribing_lyrics") return "Transcribing vocal stem";
   if (value === "detecting_lyric_sections") return "Detecting lyric sections and languages";
+  if (value === "retrying_whisper_on_cpu") return "Whisper GPU failed. Retrying on CPU";
   if (value === "preparing_alignment_model") return "Preparing the selected alignment model";
   if (value === "aligning_lyrics") return "Aligning lyrics to the vocal stem";
   if (value === "uploading_vocals") return "Uploading vocals to AudioShake";
