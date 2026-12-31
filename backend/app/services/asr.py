@@ -75,18 +75,16 @@ class Transcriber:
         alignment_model=None,
     ) -> LyricsTrack:
         aligner = mfa_command() if engine == "mfa" else None
-        python = qwen_interpreter() if engine == "qwen" else asr_interpreter()
         if engine == "mfa" and not aligner:
             raise PipelineError("Install local lyric alignment in Settings → Components.")
-        if not python and not aligner:
-            raise PipelineError("Install the transcription engine in Settings → Components.")
-        cache = Path(os.getenv("KARAOKE_ASR_MODELS_DIR", ROOT_DIR / "models/asr")).resolve()
-        cache.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="karaoke-asr-") as folder:
             output = Path(folder) / "subtitles.json"
             env = {**os.environ}
             if aligner:
                 env["MFA_ROOT_DIR"] = str(ROOT_DIR / "models/mfa")
+                env["PYTHONUTF8"] = "1"
+                env["PYTHONIOENCODING"] = "utf-8"
+                env["NO_COLOR"] = "1"
             env.pop("KARAOKE_AUDIOSHAKE_API_KEY", None)
             env.pop("KARAOKE_MUSIXMATCH_API_KEY", None)
             if aligner:
@@ -104,6 +102,11 @@ class Transcriber:
                 args = [*aligner, str(ROOT_DIR / "backend/app/workers/mfa_runner.py"),
                         str(source), str(transcript), str(output), language, str(acoustic), str(dictionary)]
             else:
+                python = qwen_interpreter() if engine == "qwen" else asr_interpreter()
+                if not python:
+                    raise PipelineError("Install the transcription engine in Settings → Components.")
+                cache = Path(os.getenv("KARAOKE_ASR_MODELS_DIR", ROOT_DIR / "models/asr")).resolve()
+                cache.mkdir(parents=True, exist_ok=True)
                 worker = "qwen_runner.py" if engine == "qwen" else "asr_runner.py"
                 args = [python, str(ROOT_DIR / "backend/app/workers" / worker),
                         str(source), str(output), str(cache), language or ""]
@@ -127,9 +130,14 @@ class Transcriber:
                     if should_cancel():
                         raise CancellationRequested("Transcription cancelled")
                     if code:
-                        log.seek(max(0, log.tell() - 900))
-                        error = log.read().decode(errors="replace").strip().splitlines()
-                        raise PipelineError(f"ASR failed. {error[-1] if error else 'Check the model cache and ASR installation.'}")
+                        end = log.seek(0, os.SEEK_END)
+                        log.seek(max(0, end - 4096))
+                        error = log.read().decode(errors="replace").strip()
+                        if aligner:
+                            details = error or f"Montreal Forced Aligner exited with code {code}."
+                            raise PipelineError(f"Lyric alignment failed ({PRESETS[key].label}). {details}")
+                        last_line = error.splitlines()[-1] if error else "Check the model cache and ASR installation."
+                        raise PipelineError(f"ASR failed. {last_line}")
                     data = json.loads(output.read_text(encoding="utf-8"))
                     if aligner:
                         return aligned_track(text, data, language, key)
@@ -137,7 +145,8 @@ class Transcriber:
                         raise PipelineError("No intelligible lyrics were detected in the vocal stem.")
                     return LyricsTrack(provider="qwen" if engine == "qwen" else "faster-whisper", **data)
                 except TimeoutError as exc:
-                    raise PipelineError("ASR did not finish within 30 minutes.") from exc
+                    task = "Lyric alignment" if aligner else "ASR"
+                    raise PipelineError(f"{task} did not finish within 30 minutes.") from exc
                 finally:
                     await self.cancel()
                     self.process = None

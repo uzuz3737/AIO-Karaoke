@@ -56,19 +56,55 @@ def tokenize(text, language, dictionary):
     return " ".join(tokens)
 
 
+def run_tool(args):
+    try:
+        return subprocess.run(
+            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding="utf-8", errors="replace", check=False,
+        )
+    except OSError as exc:
+        raise SystemExit(f"Could not start {args[0]}. {exc}") from None
+
+
+def stop_with_error(result, step, advice=None):
+    reason = f"exited with code {result.returncode}" if result.returncode else "produced no subtitles"
+    message = f"{step} {reason}."
+    lines = result.stdout.strip().splitlines()
+    if lines:
+        message += "\n" + "\n".join(lines[-6:])[-2400:]
+    if advice:
+        message += "\n" + advice
+    raise SystemExit(message)
+
+
 def main(source, transcript, output, language, acoustic, dictionary):
     path = Path(transcript)
     words = tokenize(path.read_text(encoding="utf-8"), language, dictionary)
     path.write_text(words, encoding="utf-8")
     vocal = path.with_name("vocals-16k.wav")
-    subprocess.run([
+    converted = run_tool([
         "ffmpeg", "-nostdin", "-loglevel", "error", "-i", source,
         "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(vocal),
-    ], check=True)
-    subprocess.run([
+    ])
+    if converted.returncode:
+        stop_with_error(converted, "Preparing the vocal stem")
+
+    command = [
         "mfa", "align_one", str(vocal), str(path), dictionary, acoustic, output,
         "--output_format", "json", "--no_tokenization",
-    ], check=True)
+    ]
+    aligned = run_tool(command)
+    if not aligned.returncode and Path(output).is_file():
+        return
+    if "could not align the file with the current beam size" in " ".join(aligned.stdout.lower().split()):
+        # MFA recommends a wider beam for difficult single-file alignments, including singing.
+        Path(output).unlink(missing_ok=True)
+        aligned = run_tool([*command, "--beam", "100", "--retry_beam", "400"])
+        if not aligned.returncode and Path(output).is_file():
+            return
+        advice = "Check that the vocal stem is audible and the lyrics match the recording in singing order."
+        stop_with_error(aligned, "Montreal Forced Aligner retry", advice)
+    stop_with_error(aligned, "Montreal Forced Aligner")
 
 
 if __name__ == "__main__":
