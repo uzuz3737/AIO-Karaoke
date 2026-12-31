@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from ..lyric_matching import lyric_lines
-from .alignment_models import AUTO_ALIGNMENT_MODEL, AUTO_PRESETS, PRESETS, ensure_model
+from .alignment_models import AUTO_ALIGNMENT_MODEL, AUTO_PRESETS, FAST_ALIGNMENT_MODEL, PRESETS, ensure_model
 from .errors import CancellationRequested, PipelineError
 from .lyric_alignment import aligned_lines, aligned_track
 from .lyrics import MAX_CUES, Cue, LyricsTrack
@@ -81,8 +81,9 @@ class Transcriber:
         self, source: Path, language, progress, should_cancel, *, engine="whisper", text=None,
         alignment_model=None,
     ) -> LyricsTrack:
-        aligner = mfa_command() if engine == "mfa" else None
-        if engine == "mfa" and not aligner:
+        fast = engine == "mfa" and alignment_model == FAST_ALIGNMENT_MODEL
+        aligner = mfa_command() if engine == "mfa" and not fast else None
+        if engine == "mfa" and not fast and not aligner:
             raise PipelineError("Install local lyric alignment in Settings → Components.")
         env = {**os.environ}
         env.pop("KARAOKE_AUDIOSHAKE_API_KEY", None)
@@ -96,10 +97,10 @@ class Transcriber:
             async with asyncio.timeout(1800):
                 with tempfile.TemporaryDirectory(prefix="karaoke-asr-") as temp:
                     folder = Path(temp)
-                    if aligner:
-                        if alignment_model == AUTO_ALIGNMENT_MODEL:
+                    if engine == "mfa":
+                        if alignment_model in {AUTO_ALIGNMENT_MODEL, FAST_ALIGNMENT_MODEL}:
                             return await self._align_mixed(
-                                aligner, source, folder, text, env, progress, should_cancel,
+                                aligner, source, folder, text, env, progress, should_cancel, fast=fast,
                             )
                         # Older jobs stored a language without an explicit model. Early jobs defaulted to Thai.
                         key = alignment_model or AUTO_PRESETS.get(language or "th")
@@ -112,7 +113,7 @@ class Transcriber:
                         return aligned_track(text, data, PRESETS[key].language, key)
                     return await self._transcribe(source, folder, language, engine, env, progress, should_cancel)
         except TimeoutError as exc:
-            task = "Lyric alignment" if aligner else "ASR"
+            task = "Lyric alignment" if engine == "mfa" else "ASR"
             raise PipelineError(f"{task} did not finish within 30 minutes.") from exc
 
     async def _transcribe(self, source, folder, language, engine, env, progress, should_cancel):
@@ -145,19 +146,39 @@ class Transcriber:
             args, output, env, should_cancel, task=f"Lyric alignment failed ({PRESETS[key].label})",
         )
 
-    async def _align_mixed(self, aligner, source, folder, text, env, progress, should_cancel):
+    async def _align_batch(self, aligner, vocal, folder, sections, lines, key, assets, env, should_cancel):
+        acoustic, dictionary = assets
+        output = folder / "aligned.json"
+        manifest = folder / "sections.json"
+        manifest.write_text(json.dumps([
+            {"start_ms": section["start_ms"], "end_ms": section["end_ms"],
+             "text": "\n".join(lines[index] for index in section["line_indexes"])}
+            for section in sections
+        ]), encoding="utf-8")
+        args = [
+            *aligner, str(ROOT_DIR / "backend/app/workers/mfa_runner.py"), "--batch",
+            str(vocal), str(manifest), str(output), PRESETS[key].language, str(acoustic), str(dictionary),
+        ]
+        return await self._run_worker(
+            args, output, env, should_cancel, task=f"Lyric alignment failed ({PRESETS[key].label})",
+        )
+
+    async def _align_mixed(self, aligner, source, folder, text, env, progress, should_cancel, *, fast):
         python = asr_interpreter()
         if not python:
             raise PipelineError("Install Lyric transcription in Settings → Components for mixed-language alignment.")
         lines = lyric_lines(text)
         if not lines or len(lines) > MAX_CUES:
             raise PipelineError(f"Supply between 1 and {MAX_CUES} lyric lines.")
-        reference, output = folder / "reference.txt", folder / "sections.json"
+        reference, output, vocal = folder / "reference.txt", folder / "sections.json", folder / "vocals-16k.wav"
         reference.write_text(text, encoding="utf-8")
         progress(5, "detecting_lyric_sections")
+        args = [python, "-m", "app.workers.mixed_alignment_runner", str(source),
+                str(reference), str(output), str(asr_cache())]
+        if not fast:
+            args.append(str(vocal))
         plan = await self._run_worker(
-            [python, "-m", "app.workers.mixed_alignment_runner", str(source),
-             str(reference), str(output), str(asr_cache())],
+            args,
             output, env, should_cancel, cwd=ROOT_DIR / "backend",
             progress=lambda value: progress(5 + round(value * .4), "detecting_lyric_sections"),
             task="Could not detect lyric sections",
@@ -168,38 +189,91 @@ class Transcriber:
                 "Could not locate the supplied lyric sections in the recording. "
                 "Check that the lyrics match the recording and put each language on its own line."
             )
-        assets = {}
         cues = {}
-        used = {}
+        used = []
         languages = set()
         estimated = 0
         first_error = None
-        for index, section in enumerate(sections):
-            if should_cancel():
-                raise CancellationRequested("Alignment cancelled")
-            value = 45 + round(index / len(sections) * 49)
+        batches = {}
+        processed = 0
+        if fast:
+            progress(95, "estimating_lyric_timing")
+        for section in sections:
             language = section["language"]
             key = AUTO_PRESETS.get(language)
-            indexes = section["line_indexes"]
-            if key is None:
-                progress(value, f"estimating_lyric_timing ({index + 1}/{len(sections)})")
-                for line in indexes:
-                    if estimate := plan["estimates"][line]:
-                        cues[line] = Cue.model_validate(estimate)
-                        languages.add(language)
-                        estimated += 1
+            if not fast and key is not None:
+                batches.setdefault(key, []).append(section)
                 continue
-            if key not in assets:
-                progress(value, f"preparing_alignment_model ({PRESETS[key].label})")
-                assets[key] = await ensure_model(key, ROOT_DIR / "models/mfa", should_cancel)
-            progress(value, f"aligning_lyrics ({index + 1}/{len(sections)}, {PRESETS[key].label})")
+            processed += 1
+            for line in section["line_indexes"]:
+                if estimate := plan["estimates"][line]:
+                    cues[line] = Cue.model_validate(estimate)
+                    languages.add(language)
+                    estimated += 1
+        for key, batch in batches.items():
+            if should_cancel():
+                raise CancellationRequested("Alignment cancelled")
+            start_progress = 45 + round(processed / len(sections) * 49)
+            preset = PRESETS[key]
+            progress(start_progress, f"preparing_alignment_model ({preset.label})")
+            assets = await ensure_model(key, ROOT_DIR / "models/mfa", should_cancel)
+            section_count = f"{len(batch)} sections" if len(batch) > 1 else "1 section"
+            progress(start_progress, f"aligning_lyrics ({section_count}, {preset.label})")
+            batch_folder = folder / key
+            batch_folder.mkdir()
+            try:
+                data = await self._align_batch(aligner, vocal, batch_folder, batch, lines, key, assets, env, should_cancel)
+            except CancellationRequested:
+                raise
+            except PipelineError as exc:
+                # One difficult section can stop an MFA batch. Retry independently
+                # so it cannot prevent other sections from being aligned.
+                results, error = await self._align_separately(
+                    aligner, vocal, batch_folder, batch, lines, key, assets, env, should_cancel,
+                    lambda index: progress(
+                        45 + round((processed + index) / len(sections) * 49),
+                        f"retrying_lyric_section ({index + 1}/{len(batch)}, {preset.label})",
+                    ),
+                )
+                first_error = first_error or error or exc
+            else:
+                results = {}
+                for section in batch:
+                    indexes = section["line_indexes"]
+                    section_lines = [lines[index] for index in indexes]
+                    clip = (section["start_ms"], section["end_ms"])
+                    results.update(
+                        (index, cue) for index, cue in zip(indexes, aligned_lines(section_lines, data, clip=clip))
+                        if cue
+                    )
+            if results:
+                cues.update(results)
+                languages.add(preset.language)
+                used.append(key)
+            processed += len(batch)
+        if not cues:
+            raise first_error or PipelineError("The selected models could not align any lyric lines to the detected sections.")
+        return LyricsTrack(
+            provider="mfa", language=next(iter(languages)) if len(languages) == 1 else "mul",
+            alignment_model=FAST_ALIGNMENT_MODEL if fast else AUTO_ALIGNMENT_MODEL, alignment_models_used=used,
+            estimated_cue_count=estimated,
+            cues=[cues[index] for index in sorted(cues)],
+            unmatched_lines=[line for index, line in enumerate(lines) if index not in cues],
+        )
+
+    async def _align_separately(self, aligner, vocal, folder, sections, lines, key, assets, env, should_cancel, progress):
+        cues = {}
+        first_error = None
+        for index, section in enumerate(sections):
+            progress(index)
             clip_folder = folder / f"section-{index + 1}"
             clip_folder.mkdir()
+            indexes = section["line_indexes"]
             section_lines = [lines[line] for line in indexes]
             start, end = section["start_ms"], section["end_ms"]
             try:
                 data = await self._align(
-                    aligner, source, clip_folder, "\n".join(section_lines), key, assets[key], env,
+                    aligner, vocal, clip_folder, "\n".join(section_lines), key, assets, env,
                     should_cancel, clip=(start, end),
                 )
             except CancellationRequested:
@@ -210,17 +284,7 @@ class Transcriber:
             for line, cue in zip(indexes, aligned_lines(section_lines, data)):
                 if cue and (shifted := cue.shifted(start, limit_ms=end)):
                     cues[line] = shifted
-                    languages.add(language)
-                    used[key] = None
-        if not cues:
-            raise first_error or PipelineError("The selected models could not align any lyric lines to the detected sections.")
-        return LyricsTrack(
-            provider="mfa", language=next(iter(languages)) if len(languages) == 1 else "mul",
-            alignment_model=AUTO_ALIGNMENT_MODEL, alignment_models_used=list(used),
-            estimated_cue_count=estimated,
-            cues=[cues[index] for index in sorted(cues)],
-            unmatched_lines=[line for index, line in enumerate(lines) if index not in cues],
-        )
+        return cues, first_error
 
     async def _run_worker(self, args, output, env, should_cancel, *, progress=None, task=None, cwd=None):
         if should_cancel():

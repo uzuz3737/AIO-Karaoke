@@ -390,6 +390,17 @@ def test_alignment_model_picker_queues_the_exact_preset(monkeypatch):
         assert runner.call_args.kwargs["alignment_model"] == "auto"
         assert client.get(route).json()["alignment_models_used"] == ["english_us_arpa", "thai_mfa"]
 
+        monkeypatch.setattr(lyrics_api, "mfa_command", lambda: None)
+        runner.return_value = LyricsTrack(
+            provider="mfa", cues=[Cue(start_ms=0, end_ms=300, text=params["text"])],
+            alignment_model="fast", estimated_cue_count=1,
+        )
+        job = client.post(route + "/transcribe", json={**auto, "alignment_model": "fast"})
+        assert job.status_code == 202, job.text
+        assert wait_for_job(client, job.json()["id"])["status"] == "completed"
+        assert runner.call_args.kwargs["alignment_model"] == "fast"
+        assert client.get(route).json()["estimated_cue_count"] == 1
+
 
 def test_alignment_lookup_ranks_plain_lyrics_and_unwraps_timed_fallback(monkeypatch):
     from app.services import lyrics as lyrics_service

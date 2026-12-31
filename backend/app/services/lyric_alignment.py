@@ -5,15 +5,19 @@ from .errors import PipelineError
 from .lyrics import Cue, LyricsTrack
 
 
-def aligned_lines(lines, alignment):
+def aligned_lines(lines, alignment, *, clip=None):
     tiers = alignment.get("tiers", {})
     if isinstance(tiers, dict):
         intervals = tiers.get("words", {}).get("entries", [])
     else:
         intervals = next((tier["entries"] for tier in tiers if tier.get("name") == "words"), [])
-    matches = match_lyric_lines(
-        lines, ((round(start * 1000), round(end * 1000), word) for start, end, word in intervals),
-    )
+    words = ((round(start * 1000), round(end * 1000), label) for start, end, label in intervals
+             if label not in {"", "<eps>", "<sil>"})
+    if clip:
+        start_ms, end_ms = clip
+        words = ((max(start, start_ms), min(end, end_ms), label) for start, end, label in words
+                 if start_ms <= (start + end) / 2 < end_ms)
+    matches = match_lyric_lines(lines, words)
     return [
         Cue(**match.to_cue(line)) if match else None
         for line, match in zip(lines, matches)

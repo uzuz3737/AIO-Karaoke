@@ -13,6 +13,7 @@ from .storage import ROOT_DIR
 
 _RELEASES = "https://github.com/MontrealCorpusTools/mfa-models/releases/download"
 AUTO_ALIGNMENT_MODEL = "auto"
+FAST_ALIGNMENT_MODEL = "fast"
 
 
 @dataclass(frozen=True)

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import unicodedata
+import wave
 
 from ..lyric_matching import lyric_lines, match_lyric_lines
 from .asr_runner import SAMPLE_RATE, load_model, read_vocals, word_intervals
@@ -71,7 +72,7 @@ def plan_sections(lines, intervals, duration_ms, detect, recover=None):
         start, end = max(previous_end, match.start_ms), min(duration_ms, match.end_ms)
         if end <= start:
             continue
-        language = section_language(line, lambda: detect(start, end))
+        language = section_language(line, lambda: detect(start, end)) if detect else None
         previous_end = end
         last = sections[-1] if sections else None
         if (
@@ -96,7 +97,29 @@ def plan_sections(lines, intervals, duration_ms, detect, recover=None):
     ]
 
 
-def main(source, reference, output, cache):
+def detect_section_language(model, audio):
+    # CTranslate2 accepts a shorter encoder input. Skip the usual 30 seconds
+    # of padding on confident short sections and retry uncertain ones normally.
+    audio = audio[:model.feature_extractor.n_samples]
+    if len(audio) >= SAMPLE_RATE:
+        features = model.feature_extractor(audio)
+        frame_count = features.shape[-1] // 2 * 2
+        language, probability = model.model.detect_language(model.encode(features[..., :frame_count]))[0][0]
+        if probability >= .7:
+            return language[2:-2], probability, None
+    return model.detect_language(audio=audio)
+
+
+def write_model_audio(path, audio):
+    import numpy as np
+
+    samples = np.clip(audio * 32768, -32768, 32767).astype("<i2")
+    with wave.open(path, "wb") as output:
+        output.setparams((1, 2, SAMPLE_RATE, 0, "NONE", ""))
+        output.writeframes(samples.tobytes())
+
+
+def main(source, reference, output, cache, model_audio=None):
     lines = lyric_lines(Path(reference).read_text(encoding="utf-8"))
     model = load_model("small", cache)
     audio = read_vocals(source)
@@ -121,12 +144,14 @@ def main(source, reference, output, cache):
 
     def detect(start, end):
         # Use the line's own audio so different languages can share the same script.
-        return model.detect_language(audio=audio[start * samples_per_ms:end * samples_per_ms])
+        return detect_section_language(model, audio[start * samples_per_ms:end * samples_per_ms])
 
     sections, estimates = plan_sections(
-        lines, recognize(0, duration_ms, 15, report_progress=True), duration_ms, detect,
+        lines, recognize(0, duration_ms, 15, report_progress=True), duration_ms, detect if model_audio else None,
         recover=lambda start, end: recognize(start, end, 8),
     )
+    if model_audio:
+        write_model_audio(model_audio, audio)
     result = {"sections": [asdict(section) for section in sections], "estimates": estimates}
     Path(output).write_text(json.dumps(result), encoding="utf-8")
     print(95, flush=True)

@@ -1,5 +1,7 @@
 import asyncio
 from io import BytesIO
+import json
+from pathlib import Path
 import subprocess
 import sys
 from unittest.mock import AsyncMock
@@ -165,12 +167,14 @@ def test_mixed_estimates_preserve_supplied_vocalization(line, recognized, langua
     assert [line[word["start_char"]:word["end_char"]] for word in cue["words"]] == line.split()
 
 
-def test_mixed_alignment_uses_each_models_output_and_preserves_unmatched_lines(tmp_path, monkeypatch):
+@pytest.mark.parametrize("retry_thai", [False, True])
+def test_mixed_alignment_batches_models_and_preserves_unmatched_lines(tmp_path, monkeypatch, retry_thai):
     thai = "แสงไฟยังสว่าง"
     arabic = "النافذة مفتوحة"
     lines = [thai, "The window opens", arabic, "An extra unrecorded line", thai]
     locations = [("th", 800, 2400, 0), ("en", 3000, 5400, 1), ("ar", 5600, 6500, 2), ("th", 6800, 8000, 4)]
     worker_calls = []
+    batch_calls = []
     stages = []
 
     async def run_worker(args, output, env, should_cancel, *, progress=None, task=None, cwd=None):
@@ -187,6 +191,16 @@ def test_mixed_alignment_uses_each_models_output_and_preserves_unmatched_lines(t
                     ],
                 }, None, None],
             }
+        if "--batch" in args:
+            _, _, _, _, manifest, _, language, _, _ = args
+            sections = json.loads(Path(manifest).read_text(encoding="utf-8"))
+            batch_calls.append((language, len(sections)))
+            if retry_thai and language == "th":
+                raise PipelineError("A difficult section failed to align.")
+            return {"tiers": {"words": {"entries": [
+                [section["start_ms"] / 1000 + 0.2, section["start_ms"] / 1000 + 0.8, section["text"]]
+                for section in sections
+            ]}}}
         _, _, _, transcript, _, language, acoustic, _, start, end = args
         line = output.with_name("lyrics.lab").read_text(encoding="utf-8")
         assert str(output.with_name("lyrics.lab")) == transcript
@@ -208,9 +222,9 @@ def test_mixed_alignment_uses_each_models_output_and_preserves_unmatched_lines(t
         engine="mfa", text="\n".join(lines), alignment_model="auto",
     ))
     assert [call.args[0] for call in download.await_args_list] == ["thai_mfa", "english_us_arpa"]
-    assert [(lang, int(start), int(end), line) for lang, _, start, end, line in worker_calls] == [
-        ("th", 800, 2400, thai), ("en", 3000, 5400, lines[1]), ("th", 6800, 8000, thai),
-    ]
+    assert batch_calls == [("th", 2), ("en", 1)]
+    retried = [(lang, int(start), int(end), line) for lang, _, start, end, line in worker_calls]
+    assert retried == ([("th", 800, 2400, thai), ("th", 6800, 8000, thai)] if retry_thai else [])
     assert [(cue.start_ms, cue.end_ms, cue.text) for cue in track.cues] == [
         (1000, 1600, thai), (3200, 3800, lines[1]), (5700, 6400, arabic), (7000, 7600, thai),
     ]
@@ -223,3 +237,28 @@ def test_mixed_alignment_uses_each_models_output_and_preserves_unmatched_lines(t
     assert track.unmatched_lines == [lines[3]]
     assert stages[0] == (5, "detecting_lyric_sections")
     assert [value for value, _ in stages] == sorted(value for value, _ in stages)
+
+
+def test_fast_lyric_timing_uses_only_the_recognition_worker(tmp_path, monkeypatch):
+    text = "The window opens"
+
+    async def run_worker(args, output, env, should_cancel, **kwargs):
+        assert args[2] == "app.workers.mixed_alignment_runner" and len(args) == 7
+        return {
+            "sections": [{"line_indexes": [0], "language": None}],
+            "estimates": [{"text": text, "start_ms": 1000, "end_ms": 2300, "words": [
+                {"start_char": 0, "end_char": 3, "start_ms": 1000, "end_ms": 1200},
+            ]}],
+        }
+
+    monkeypatch.setattr(asr, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(asr, "mfa_command", lambda: pytest.fail("Fast timing should skip MFA."))
+    monkeypatch.setattr(asr, "asr_interpreter", lambda: "whisper-python")
+    transcriber = asr.Transcriber()
+    monkeypatch.setattr(transcriber, "_run_worker", run_worker)
+    track = asyncio.run(transcriber.run(
+        tmp_path / "fixture.wav", None, lambda *args: None, lambda: False,
+        engine="mfa", alignment_model="fast", text=text,
+    ))
+    assert track.alignment_model == "fast" and track.estimated_cue_count == 1
+    assert track.cues[0].text == text and track.cues[0].words[0].end_ms == 1200

@@ -201,15 +201,18 @@ export default function LyricsEditor({
   const selectedModelId = alignmentModel || track?.alignment_model || "";
   const selectedModel = models.find((item) => item.id === selectedModelId);
   const autoAlign = engine === "mfa" && selectedModelId === "auto";
-  const selectedEngineReady =
-    options?.[engine === "whisper-large" ? "whisper" : engine] && (!autoAlign || options?.whisper);
+  const fastAlign = engine === "mfa" && selectedModelId === "fast";
+  const selectedEngineReady = fastAlign
+    ? options?.whisper
+    : options?.[engine === "whisper-large" ? "whisper" : engine] &&
+      (!autoAlign || options?.whisper);
   const canQueue =
     !busy &&
     selectedEngineReady &&
     recording.vocals_path &&
     (!track || replace) &&
     (!aligning || reference.trim()) &&
-    (engine !== "mfa" || autoAlign || selectedModel);
+    (engine !== "mfa" || autoAlign || fastAlign || selectedModel);
   const autoModels = track?.alignment_models_used
     ?.map((id) => models.find((model) => model.id === id)?.label)
     .filter(Boolean)
@@ -217,7 +220,9 @@ export default function LyricsEditor({
   const timingModel =
     track?.alignment_model === "auto"
       ? autoModels || "Auto-detect by section"
-      : (savedModel?.label ?? track?.language);
+      : track?.alignment_model === "fast"
+        ? "Fast timing"
+        : (savedModel?.label ?? track?.language);
   const estimates = track?.estimated_cue_count ?? 0;
   const trackDescription = track
     ? [
@@ -486,13 +491,14 @@ export default function LyricsEditor({
                       Alignment model
                       <select
                         className="text-input"
-                        value={autoAlign ? "auto" : (selectedModel?.id ?? "")}
+                        value={autoAlign || fastAlign ? selectedModelId : (selectedModel?.id ?? "")}
                         onChange={(event) => setAlignmentModel(event.target.value)}
                       >
                         <option value="" disabled>
                           Choose a language or accent
                         </option>
                         <option value="auto">Auto-detect by section</option>
+                        <option value="fast">Fast timing (estimated)</option>
                         {models.map((model) => (
                           <option key={model.id} value={model.id}>
                             {model.label}
@@ -539,7 +545,9 @@ export default function LyricsEditor({
                       ? "Configure an AudioShake API key on the server."
                       : autoAlign
                         ? "Install Local lyric alignment and Lyric transcription in Settings → Components."
-                        : "Install this engine under Settings → Components."}
+                        : fastAlign
+                          ? "Install Lyric transcription in Settings → Components."
+                          : "Install this engine under Settings → Components."}
                   </p>
                 )}
                 {!recording.vocals_path && (
@@ -553,6 +561,12 @@ export default function LyricsEditor({
                     Start a new lyric line when the language changes. Karaoke downloads the required
                     models on first use and estimates timing for languages without an alignment
                     model.
+                  </small>
+                )}
+                {fastAlign && (
+                  <small>
+                    Use faster-whisper to estimate word timing for your supplied lyrics. Review the
+                    draft before singing.
                   </small>
                 )}
                 {engine === "audioshake" && (

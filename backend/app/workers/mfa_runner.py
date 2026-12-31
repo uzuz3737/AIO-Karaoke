@@ -1,10 +1,13 @@
 """Prepare a vocal stem and lyric transcript for the selected local MFA model."""
 
+from functools import lru_cache
 from itertools import groupby
+import json
 from pathlib import Path
 import subprocess
 import sys
 import unicodedata
+import wave
 
 
 def dictionary_tokens(word, vocabulary, max_length):
@@ -41,19 +44,24 @@ def tokenize(text, language, dictionary):
 
     # The Japanese and Mandarin dictionaries include words in the original
     # scripts, so their own vocabulary can segment unspaced lyric lines.
-    vocabulary = {}
-    with Path(dictionary).open(encoding="utf-8-sig") as stream:
-        for line in stream:
-            entry = line.split(maxsplit=1)
-            if entry:
-                vocabulary.setdefault(unicodedata.normalize("NFKC", entry[0]).casefold(), entry[0])
-    max_length = min(max(map(len, vocabulary), default=1), 48)
+    vocabulary, max_length = read_vocabulary(dictionary)
     text = unicodedata.normalize("NFKC", text).casefold()
     tokens = []
     for is_word, group in groupby(text, lambda char: unicodedata.category(char)[0] in "LMN"):
         if is_word:
             tokens.extend(dictionary_tokens("".join(group), vocabulary, max_length))
     return " ".join(tokens)
+
+
+@lru_cache(maxsize=1)
+def read_vocabulary(dictionary):
+    vocabulary = {}
+    with Path(dictionary).open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            entry = line.split(maxsplit=1)
+            if entry:
+                vocabulary.setdefault(unicodedata.normalize("NFKC", entry[0]).casefold(), entry[0])
+    return vocabulary, min(max(map(len, vocabulary), default=1), 48)
 
 
 def run_tool(args):
@@ -112,9 +120,13 @@ def main(source, transcript, output, language, acoustic, dictionary, clip_start=
     if converted.returncode:
         stop_with_error(converted, "Preparing the vocal stem")
 
+    align_audio(vocal, path, output, acoustic, dictionary)
+
+
+def align_audio(vocal, transcript, output, acoustic, dictionary):
     command = [
         sys.executable, str(Path(__file__).resolve()), "--mfa-cli",
-        "align_one", str(vocal), str(path), dictionary, acoustic, output,
+        "align_one", str(vocal), str(transcript), dictionary, acoustic, output,
         "--output_format", "json", "--no_tokenization",
     ]
     aligned = run_tool(command)
@@ -131,8 +143,29 @@ def main(source, transcript, output, language, acoustic, dictionary, clip_start=
     stop_with_error(aligned, "Montreal Forced Aligner")
 
 
+def batch_main(vocal, manifest, output, language, acoustic, dictionary):
+    from praatio import textgrid
+
+    sections = json.loads(Path(manifest).read_text(encoding="utf-8"))
+    with wave.open(vocal, "rb") as audio:
+        duration = audio.getnframes() / audio.getframerate()
+    entries = []
+    for section in sections:
+        start = section["start_ms"] / 1000
+        end = min(duration, section["end_ms"] / 1000)
+        if end > start:
+            entries.append((start, end, tokenize(section["text"], language, dictionary)))
+    grid = textgrid.Textgrid(minTimestamp=0, maxTimestamp=duration)
+    grid.addTier(textgrid.IntervalTier("vocals", entries, minT=0, maxT=duration))
+    transcript = Path(manifest).with_suffix(".TextGrid")
+    grid.save(str(transcript), "short_textgrid", includeBlankSpaces=True)
+    align_audio(vocal, transcript, output, acoustic, dictionary)
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--mfa-cli"]:
         run_pretokenized_cli(sys.argv[2:])
+    elif sys.argv[1:2] == ["--batch"]:
+        batch_main(*sys.argv[2:])
     else:
         main(*sys.argv[1:])
